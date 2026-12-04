@@ -19,7 +19,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 
-from blockwatch import http, providers, rates, watch  # noqa: E402
+from blockwatch import http, market, providers, rates, watch  # noqa: E402
 from blockwatch import cli  # noqa: E402
 from blockwatch.config import (add_address, add_server, load_config,  # noqa: E402
                                remove_address, remove_server, save_config,
@@ -903,6 +903,79 @@ class RatesTests(unittest.TestCase):
             report = rates.rates_for(state, "EUR", fetch=True)
         self.assertEqual(report["values"], {})
         self.assertEqual(report["currency"], "EUR")
+
+
+CHART_RESPONSE = {
+    "prices": [
+        [1700000000000, 100.0],
+        [1700003600000, 110.0],
+        [1700007200000, 90.0],
+    ]
+}
+
+
+class ChartTests(unittest.TestCase):
+    def test_chart_range_and_change(self):
+        with mock.patch("blockwatch.market.http.request_json",
+                        return_value=CHART_RESPONSE) as request:
+            chart = market.fetch_chart("btc", "usd", "1d")
+        self.assertEqual(chart["coin"], "BTC")
+        self.assertEqual(chart["name"], "Bitcoin")
+        self.assertEqual(chart["currency"], "USD")
+        self.assertEqual(chart["symbol"], "$")
+        self.assertEqual(chart["range"], "1D")
+        self.assertEqual(chart["points"], [100.0, 110.0, 90.0])
+        self.assertEqual(chart["last"], 90.0)
+        self.assertEqual(chart["change"], -10.0)
+        self.assertAlmostEqual(chart["changePercent"], -10.0)
+        url = request.call_args.args[0]
+        self.assertIn("/coins/bitcoin/market_chart", url)
+        self.assertIn("vs_currency=usd", url)
+        self.assertIn("days=1", url)
+
+    def test_downsample_keeps_endpoints_and_shape_limit(self):
+        points = [float(index) for index in range(1000)]
+        sampled = market.downsample(points)
+        self.assertLessEqual(len(sampled), market.MAX_POINTS)
+        self.assertEqual(sampled[0], 0.0)
+        self.assertEqual(sampled[-1], 999.0)
+        self.assertEqual(sampled, sorted(sampled))
+        self.assertEqual(market.downsample([1.0, 2.0]), [1.0, 2.0])
+
+    def test_bad_prices_are_skipped(self):
+        response = {"prices": [
+            [1, None], [2, "bad"], [3, 0], [4, -5], [5, 100],
+            [6, 120], "not-a-row", [7],
+        ]}
+        with mock.patch("blockwatch.market.http.request_json",
+                        return_value=response):
+            chart = market.fetch_chart("BTC", "USD", "1W")
+        self.assertEqual(chart["points"], [100.0, 120.0])
+        self.assertEqual(chart["change"], 20.0)
+
+    def test_too_little_history_is_refused(self):
+        with mock.patch("blockwatch.market.http.request_json",
+                        return_value={"prices": [[1, 100]]}):
+            with self.assertRaises(BlockwatchError):
+                market.fetch_chart("BTC", "USD", "1D")
+
+    def test_unknown_coin_or_range_is_refused(self):
+        with self.assertRaises(BlockwatchError):
+            market.fetch_chart("NOPE", "USD", "1D")
+        for value in ("5Y", "ALL"):
+            with self.assertRaises(BlockwatchError):
+                market.fetch_chart("BTC", "USD", value)
+
+    def test_cli_chart_prints_one_document(self):
+        with mock.patch("blockwatch.market.http.request_json",
+                        return_value=CHART_RESPONSE):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                code = cli.main(["--fiat", "USD", "chart",
+                                 "--coin", "BTC", "--range", "1D"])
+        self.assertEqual(code, 0)
+        chart = json.loads(output.getvalue())
+        self.assertTrue(chart["ok"])
+        self.assertEqual(chart["points"], [100.0, 110.0, 90.0])
 
 
 class CliCredentialTests(TempFiles):

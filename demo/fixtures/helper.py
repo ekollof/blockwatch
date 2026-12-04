@@ -16,13 +16,41 @@ MARKER = "/tmp/blockwatch-demo-served"
 
 
 def main():
-    command = sys.argv[-1] if sys.argv else ""
-    if command not in ("status", "poll"):
+    args = sys.argv[1:]
+    if "chart" in args:
+        command = "chart"
+    elif args:
+        command = args[-1]
+    else:
+        command = ""
+    if command not in ("status", "poll", "chart"):
         print(json.dumps({"ok": False, "error": "demo helper: unsupported command"}))
         return 1
 
     report = json.loads((HERE / "demo-report.json").read_text(encoding="utf-8"))
-    report["checkedAt"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    if command == "chart":
+        chart = report.get("chart")
+        if not isinstance(chart, dict):
+            print(json.dumps({"ok": False, "error": "demo helper: no chart fixture"}))
+            return 1
+        chart["fetchedAt"] = now
+        # The demo report is fictional; match the panel's fiat so the card
+        # renders whichever currency the bar entry is set to.
+        currency = "USD"
+        if "--fiat" in args:
+            index = args.index("--fiat")
+            if index + 1 < len(args):
+                currency = str(args[index + 1]).upper()
+        chart["currency"] = currency
+        chart["symbol"] = {"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥",
+                           "CAD": "CA$", "AUD": "A$", "CHF": "CHF",
+                           "CNY": "CN¥", "INR": "₹"}.get(currency, currency)
+        chart["decimals"] = 0 if currency == "JPY" else 2
+        print(json.dumps(chart, ensure_ascii=False, separators=(",", ":")))
+        return 0
+
+    report["checkedAt"] = now
     report["events"] = []
     report["errors"] = []
     for row in report.get("addresses", []):

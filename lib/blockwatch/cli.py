@@ -17,7 +17,8 @@ from .config import (CHAINS, add_address, add_server, chain_list,
                      default_config_path, default_state_path, load_config,
                      remove_address, remove_server, server_list,
                      update_address)
-from .rates import FIATS
+from .market import RANGES, fetch_chart
+from .rates import COIN_IDS, FIATS
 from .util import BlockwatchError
 from .watch import poll, status
 
@@ -37,6 +38,11 @@ def _parser():
     commands.add_parser("list", help="list watched addresses")
     commands.add_parser("chains", help="list supported chains")
     commands.add_parser("version", help="print the helper version")
+
+    chart = commands.add_parser("chart", help="price history for the panel chart")
+    chart.add_argument("--coin", required=True, choices=sorted(COIN_IDS))
+    chart.add_argument("--range", default="1D", choices=tuple(RANGES),
+                       help="history window (default 1D)")
 
     add = commands.add_parser("add", help="watch another address")
     add.add_argument("--chain", required=True, choices=sorted(CHAINS))
@@ -130,6 +136,8 @@ def _run(args):
         return {"ok": True, "addresses": [_public_entry(item) for item in document["addresses"]]}
     if args.command == "chains":
         return {"ok": True, "chains": chain_list()}
+    if args.command == "chart":
+        return fetch_chart(args.coin, args.fiat, args.range)
     if args.command == "version":
         return {"ok": True, "name": "blockwatch", "version": __version__}
     if args.command == "servers":

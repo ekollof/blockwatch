@@ -22,6 +22,12 @@ Item {
   property var addresses: []
   property var events: []
   property var errors: []
+  property var chart: ({})
+  property bool chartLoading: false
+  property string chartError: ""
+  property var chartCache: ({})
+  property var chartRequest: null
+  property var pendingChart: null
   property string checkedAt: ""
   property string warning: ""
   property string lastError: ""
@@ -82,6 +88,21 @@ Item {
   }
   readonly property int addressCount: addresses.length
   readonly property bool hasAddresses: addresses.length > 0
+  readonly property var chartCoins: {
+    var seen = Object.create(null)
+    var out = []
+    var supported = ["BTC", "LTC", "DOGE", "ETH", "SOL", "XMR"]
+    for (var i = 0; i < addresses.length; i++) {
+      var row = addresses[i]
+      if (!row) continue
+      var symbol = String(row.symbol || "")
+      if (symbol === "sats") symbol = "BTC"
+      if (supported.indexOf(symbol) < 0 || seen[symbol]) continue
+      seen[symbol] = true
+      out.push(symbol)
+    }
+    return out
+  }
   readonly property bool online: Networking.connectivity === NetworkConnectivity.Full
 
   function setting(name, fallback) {
@@ -113,6 +134,115 @@ Item {
 
   function markRead() {
     unread = 0
+  }
+
+  function chartKey(coin, range) {
+    return root.fiatCurrency + "|" + coin + "|" + range
+  }
+
+  function loadChart(coin, range) {
+    coin = String(coin || "").toUpperCase()
+    range = String(range || "1D").toUpperCase()
+    if (root.chartCoins.indexOf(coin) < 0) return
+    if (["1D", "1W", "1M", "1Y"].indexOf(range) < 0) range = "1D"
+    var request = root.chartRequest
+    if (chartRun.running) {
+      if (request && request.coin === coin && request.range === range
+          && request.fiat === root.fiatCurrency) return
+      root.pendingChart = { coin: coin, range: range, fiat: root.fiatCurrency }
+      return
+    }
+    var cached = root.chartCache[root.chartKey(coin, range)]
+    if (cached && Date.now() - cached.at < 300000) {
+      root.chart = cached.data
+      root.chartError = ""
+      root.chartLoading = false
+      return
+    }
+    root.chartRequest = { coin: coin, range: range, fiat: root.fiatCurrency }
+    root.pendingChart = null
+    root.chartLoading = true
+    root.chartError = ""
+    chartRun.command = root.baseCommand.concat([
+      "--fiat", root.fiatCurrency,
+      "chart", "--coin", coin, "--range", range
+    ])
+    chartRun.start()
+  }
+
+  function parseChart(text) {
+    if (typeof text !== "string" || text.length === 0 || text.length > 262144) return null
+    var document
+    try {
+      document = JSON.parse(text)
+    } catch (error) {
+      return null
+    }
+    if (!document || document.ok !== true) return null
+    if (typeof document.coin !== "string" || typeof document.range !== "string") return null
+    if (typeof document.currency !== "string" || typeof document.symbol !== "string") return null
+    if (!Array.isArray(document.points) || document.points.length < 2
+        || document.points.length > 500) return null
+    var points = []
+    for (var i = 0; i < document.points.length; i++) {
+      var price = Number(document.points[i])
+      if (!isFinite(price) || price <= 0) return null
+      points.push(price)
+    }
+    document.points = points
+    var last = Number(document.last)
+    var change = Number(document.change)
+    var percent = Number(document.changePercent)
+    if (!isFinite(last) || !isFinite(change) || !isFinite(percent)) return null
+    document.last = last
+    document.change = change
+    document.changePercent = percent
+    document.decimals = Math.max(0, Math.min(8, Math.round(Number(document.decimals) || 2)))
+    return document
+  }
+
+  function chartFailure(result) {
+    var failure = root.helperError(result)
+    if (failure !== null && failure !== "") return failure
+    if (result.state === "timeout") return strings.t("popup.chartTimeout")
+    return strings.t("popup.chartUnavailable")
+  }
+
+  function rememberChart(key, data) {
+    var next = {}
+    for (var name in root.chartCache) next[name] = root.chartCache[name]
+    next[key] = { at: Date.now(), data: data }
+    var keys = Object.keys(next)
+    if (keys.length > 12) {
+      keys.sort(function(a, b) { return next[a].at - next[b].at })
+      delete next[keys[0]]
+    }
+    root.chartCache = next
+  }
+
+  function finishChart(result) {
+    var request = root.chartRequest
+    root.chartRequest = null
+    root.chartLoading = false
+    var document = result.state === "ok" ? root.parseChart(result.stdout) : null
+    if (document !== null) {
+      if (document.currency === root.fiatCurrency) {
+        root.chart = document
+        root.chartError = ""
+        root.rememberChart(root.chartKey(document.coin, document.range), document)
+      }
+    } else {
+      root.chartError = root.chartFailure(result)
+    }
+    var pending = root.pendingChart
+    root.pendingChart = null
+    if (pending) {
+      var same = request && pending.coin === request.coin
+        && pending.range === request.range && pending.fiat === request.fiat
+      if (!same) Qt.callLater(function() {
+        root.loadChart(pending.coin, pending.range)
+      })
+    }
   }
 
   // The service exists only to feed a bar widget. With no widget attached,
@@ -433,6 +563,17 @@ Item {
     }
     onRunningChanged: {
       if (running) root.busy = true
+    }
+  }
+
+  Run {
+    id: chartRun
+    command: []
+    deadlineMs: 30000
+    maxBytes: 524288
+    keepBytes: 524288
+    onFinished: function(result) {
+      root.finishChart(result)
     }
   }
 

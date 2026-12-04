@@ -42,6 +42,11 @@ BarWidget {
     property var addresses: []
     property var errors: []
     property var events: []
+    property var chart: ({})
+    property var chartCoins: []
+    property var chartCache: ({})
+    property string chartError: ""
+    property bool chartLoading: false
     property string checkedAt: ""
     property string warning: ""
     property string lastError: ""
@@ -59,6 +64,7 @@ BarWidget {
     function addAddress() {}
     function updateAddress() {}
     function removeAddress() {}
+    function loadChart() {}
   }
 
   Binding {
@@ -82,9 +88,13 @@ BarWidget {
     if (!panelOpen) {
       root.addViewKey = ""
       root.addApiKey = ""
+    } else {
+      Qt.callLater(root.syncChart)
     }
   }
   property double nowTick: Date.now()
+  property string chartCoin: ""
+  property string chartRange: "1D"
 
   property bool addOpen: false
   property string addChain: "btc"
@@ -126,6 +136,13 @@ BarWidget {
   onAddServerIdChanged: {
     if (serverDropdown.value !== root.addServerId) serverDropdown.value = root.addServerId
   }
+  onChartCoinsChanged: {
+    if (root.panelOpen) Qt.callLater(root.syncChart)
+  }
+  onChartCoinChanged: {
+    if (chartCoinPicker.value !== root.chartCoin)
+      chartCoinPicker.value = root.chartCoin
+  }
 
   readonly property int unread: backend ? backend.unread : 0
   onUnreadChanged: {
@@ -137,6 +154,56 @@ BarWidget {
   readonly property color dim: Qt.darker(foreground, 1.45)
   readonly property color faint: Qt.darker(foreground, 1.7)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+
+  readonly property var chartCoins: backend ? (backend.chartCoins || []) : []
+  readonly property var chartView: {
+    var key = root.fiatCurrency + "|" + root.chartCoin + "|" + root.chartRange
+    var entry = backend && backend.chartCache ? backend.chartCache[key] : null
+    var data = entry && entry.data ? entry.data : null
+    if (!data) data = backend ? backend.chart : null
+    if (!data || typeof data !== "object") return null
+    if (String(data.coin) !== root.chartCoin) return null
+    if (String(data.range) !== root.chartRange) return null
+    if (String(data.currency) !== root.fiatCurrency) return null
+    return data
+  }
+  readonly property var chartPoints: root.chartView ? root.chartView.points : []
+  readonly property color chartLine: {
+    if (!root.chartView) return root.dim
+    var change = Number(root.chartView.change)
+    if (change > 0) return "#4cc38a"
+    if (change < 0) return "#f85149"
+    return root.dim
+  }
+  readonly property var chartCoinOptions: {
+    var out = []
+    for (var i = 0; i < root.chartCoins.length; i++)
+      out.push({ value: String(root.chartCoins[i]), label: String(root.chartCoins[i]) })
+    return out
+  }
+  readonly property string chartPriceText: {
+    if (!root.chartView) {
+      return backend && backend.chartLoading ? strings.t("popup.chartLoading") : ""
+    }
+    var symbol = String(root.chartView.symbol || "")
+    var gap = /[A-Za-z]/.test(symbol) ? " " : ""
+    return symbol + gap + root.groupedFiat(Number(root.chartView.last),
+                                            root.chartPrecision(root.chartView.last))
+  }
+  readonly property string chartChangeText: {
+    if (!root.chartView) return ""
+    var change = Number(root.chartView.change)
+    var percent = Number(root.chartView.changePercent)
+    var symbol = String(root.chartView.symbol || "")
+    var gap = /[A-Za-z]/.test(symbol) ? " " : ""
+    var sign = change > 0 ? "+" : change < 0 ? "-" : ""
+    var percentSign = percent > 0 ? "+" : percent < 0 ? "-" : ""
+    var percentText = Commons.I18n.formatNumber(Math.abs(percent), 2)
+    return sign + symbol + gap + root.groupedFiat(Math.abs(change),
+                                                  root.chartPrecision(change))
+      + " (" + percentSign + percentText + "%)"
+  }
+
   readonly property string barGlyph: "󰈈"
   readonly property bool verticalBar: bar ? bar.vertical : false
   readonly property string lightningEndpoint: {
@@ -283,6 +350,7 @@ BarWidget {
 
   onFiatCurrencyChanged: {
     if (fiatPicker.value !== root.fiatCurrency) fiatPicker.value = root.fiatCurrency
+    if (root.panelOpen) Qt.callLater(root.syncChart)
   }
 
   function setFiat(value) {
@@ -305,6 +373,26 @@ BarWidget {
     } else {
       fiatPicker.value = root.fiatCurrency
     }
+  }
+
+  function syncChart() {
+    var coins = root.chartCoins
+    if (!coins || coins.length === 0) {
+      root.chartCoin = ""
+      return
+    }
+    var coin = root.chartCoin
+    if (coins.indexOf(coin) < 0)
+      coin = coins.indexOf("BTC") >= 0 ? "BTC" : coins[0]
+    root.chartCoin = coin
+    if (backend && backend.loadChart) backend.loadChart(coin, root.chartRange)
+  }
+
+  function setChartRange(range) {
+    var value = String(range || "1D").toUpperCase()
+    if (["1D", "1W", "1M", "1Y"].indexOf(value) < 0) return
+    root.chartRange = value
+    if (backend && backend.loadChart) backend.loadChart(root.chartCoin, value)
   }
 
   function syncServerSelection() {
@@ -354,6 +442,25 @@ BarWidget {
     if (!age) return ""
     if (age.unit === "now") return strings.t("time.now")
     return strings.tn("time." + age.unit, age.value).arg(age.value)
+  }
+
+  function groupedFiat(value, decimals) {
+    var places = Math.max(0, Math.min(8, Math.round(Number(decimals) || 0)))
+    var text = Commons.I18n.formatNumber(Number(value), places)
+    var decimal = Commons.I18n.decimal || "."
+    var group = decimal === "." ? "," : "."
+    var parts = text.split(decimal)
+    parts[0] = parts[0].replace(/\B(?=([0-9]{3})+(?![0-9]))/g, group)
+    return parts.join(decimal)
+  }
+
+  function chartPrecision(value) {
+    var base = root.chartView ? Number(root.chartView.decimals) : 2
+    var magnitude = Math.abs(Number(value))
+    if (magnitude > 0 && magnitude < 0.0001) return Math.max(base, 8)
+    if (magnitude > 0 && magnitude < 0.01) return Math.max(base, 6)
+    if (magnitude > 0 && magnitude < 1) return Math.max(base, 4)
+    return base
   }
 
   function chainPlaceholder(id) {
@@ -517,7 +624,11 @@ BarWidget {
     interval: 60000
     running: root.panelOpen
     repeat: true
-    onTriggered: root.nowTick = Date.now()
+    onTriggered: {
+      root.nowTick = Date.now()
+      if (root.chartCoins.length > 0)
+        backend.loadChart(root.chartCoin, root.chartRange)
+    }
   }
 
   Connections {
@@ -634,6 +745,180 @@ BarWidget {
           wrapMode: Text.WordWrap
           elide: Text.ElideRight
           maximumLineCount: 3
+        }
+      }
+
+      BorderSurface {
+        id: chartCard
+        width: parent.width
+        height: chartBody.implicitHeight + Style.space(16)
+        visible: backend.ready && root.chartCoins.length > 0 && root.chartCoin !== ""
+        color: Style.normalFillFor(root.foreground, Commons.Color.accent)
+        borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
+        radius: Style.cornerRadius
+
+        Column {
+          id: chartBody
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: parent.top
+          anchors.margins: Style.space(8)
+          spacing: Style.space(2)
+
+          Row {
+            width: parent.width
+            spacing: Style.space(6)
+
+            Dropdown {
+              id: chartCoinPicker
+              width: Style.space(74)
+              visible: root.chartCoins.length > 1
+              value: root.chartCoin
+              options: root.chartCoinOptions
+              showLabel: false
+              rowHeight: Style.space(24)
+              popupRowHeight: Style.space(22)
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onChanged: function(value) {
+                if (value === root.chartCoin) return
+                root.chartCoin = value
+                backend.loadChart(value, root.chartRange)
+              }
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              width: Math.max(0, parent.width - (chartCoinPicker.visible
+                ? chartCoinPicker.width + Style.space(6) : 0))
+              text: root.chartView ? String(root.chartView.name || root.chartCoin)
+                                   : String(root.chartCoin)
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
+              elide: Text.ElideRight
+              anchors.verticalCenter: parent.verticalCenter
+            }
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            text: root.chartPriceText
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.title
+            font.bold: true
+            elide: Text.ElideRight
+            width: parent.width
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            text: root.chartChangeText
+            visible: text !== ""
+            color: root.chartLine
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            elide: Text.ElideRight
+            width: parent.width
+          }
+
+          Canvas {
+            id: chartCanvas
+            width: parent.width
+            height: Style.space(92)
+            visible: root.chartView !== null && root.chartPoints.length > 1
+            property var chartValues: root.chartPoints
+            property color chartStroke: root.chartLine
+            property color chartBaseline: Qt.rgba(root.foreground.r, root.foreground.g,
+                                                 root.foreground.b, 0.22)
+            onChartValuesChanged: requestPaint()
+            onChartStrokeChanged: requestPaint()
+            onChartBaselineChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onPaint: {
+              var ctx = getContext("2d")
+              ctx.clearRect(0, 0, width, height)
+              var points = chartValues
+              if (!points || points.length < 2 || width <= 0 || height <= 0) return
+              var low = points[0]
+              var high = points[0]
+              for (var i = 1; i < points.length; i++) {
+                if (points[i] < low) low = points[i]
+                if (points[i] > high) high = points[i]
+              }
+              var span = high - low
+              var flat = !(span > 0)
+              if (flat) span = 1
+              var top = 2
+              var bottom = height - 2
+              function px(index) { return index * width / (points.length - 1) }
+              function py(value) {
+                if (flat) return height / 2
+                return top + (1 - (value - low) / span) * (bottom - top)
+              }
+
+              ctx.beginPath()
+              ctx.strokeStyle = chartBaseline
+              ctx.lineWidth = 1
+              ctx.moveTo(0, py(points[0]))
+              ctx.lineTo(width, py(points[0]))
+              ctx.stroke()
+
+              ctx.beginPath()
+              ctx.moveTo(px(0), py(points[0]))
+              for (var j = 1; j < points.length; j++)
+                ctx.lineTo(px(j), py(points[j]))
+              ctx.strokeStyle = chartStroke
+              ctx.lineWidth = 1.6
+              ctx.stroke()
+
+              ctx.lineTo(width, height)
+              ctx.lineTo(0, height)
+              ctx.closePath()
+              var gradient = ctx.createLinearGradient(0, 0, 0, height)
+              gradient.addColorStop(0, Qt.rgba(chartStroke.r, chartStroke.g, chartStroke.b, 0.32))
+              gradient.addColorStop(1, Qt.rgba(chartStroke.r, chartStroke.g, chartStroke.b, 0.02))
+              ctx.fillStyle = gradient
+              ctx.fill()
+            }
+          }
+
+          Row {
+            width: parent.width
+            spacing: Style.space(4)
+
+            Repeater {
+              model: ["1D", "1W", "1M", "1Y"]
+
+              delegate: Button {
+                text: String(modelData)
+                selected: root.chartRange === modelData
+                bordered: false
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                fontSize: Style.font.caption
+                horizontalPadding: Style.space(7)
+                verticalPadding: Style.space(3)
+                onClicked: root.setChartRange(modelData)
+              }
+            }
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            visible: !!backend.chartError
+            text: Model.plain(backend.chartError)
+            color: Commons.Color.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+          }
         }
       }
 

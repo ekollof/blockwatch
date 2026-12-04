@@ -30,6 +30,8 @@ transaction.
   in a panel.
 - Converts balances to USD, EUR, GBP, JPY, CAD, AUD, CHF, CNY or INR with
   cached CoinGecko rates; a rate outage never stops address monitoring.
+- Draws a price chart for the watched coins (1D, 1W, 1M, 1Y), with the
+  range change and a five-minute cache so it does not hammer CoinGecko.
 - Edits a live watch in place: click its row to change the label, address,
   Monero server or view key without deleting and re-adding it.
 - Remembers custom XMR light-wallet servers in a dropdown beside the built-in
@@ -145,6 +147,30 @@ The helper stores its watch list in `~/.config/blockwatch/config.json`
 (`$XDG_STATE_HOME/blockwatch/state.json`). Both are created with mode `0600`,
 and the directories with `0700`, because a Monero view key or Blink API key is
 a secret.
+
+## Price charts
+
+The panel shows a market card for the coins you watch: the current price in
+the selected fiat currency, the change over the chosen window, a filled
+sparkline, and **1D / 1W / 1M / 1Y** tabs. If the watch list contains
+more than one coin (BTC, LTC, DOGE, ETH, SOL, XMR), a small selector switches
+the card; a `sats` Lightning or Blink watch uses the BTC series.
+
+- The card is filled from CoinGecko's `market_chart` endpoint on demand, not
+  on every poll. The service caches each coin/range/currency for five minutes.
+- The chart follows the panel's fiat dropdown. Changing USD → EUR refetches
+  the series for that currency.
+- A chart failure is shown only in the card; balances, notifications and the
+  poll timer keep working.
+- The price is a spot market rate for reference, not a cost basis or tax
+  figure. Long ranges are downsampled to 120 points for the sparkline.
+- CoinGecko's public API only serves the past 365 days, so 1Y is the longest
+  window. An ALL range would need a Pro key or a second history provider.
+- **Privacy:** the request contains only a CoinGecko coin id, the range and the
+  fiat code. No address, label, key or balance is sent.
+
+`blockwatch --fiat EUR chart --coin BTC --range 1W` returns the same data as
+one JSON document, for scripts and diagnostics.
 
 ## Bitcoin: one address or the whole wallet
 
@@ -454,8 +480,9 @@ and native balances continue to update if CoinGecko is unavailable.
   scope only; it can list balances and history but cannot pay.
 - No telemetry, analytics or crash reporting. Outbound requests go only to the
   provider or server shown for each watched address.
-- The fiat-rate request goes to CoinGecko and contains only the fixed coin
-  symbols and the selected currency code; no addresses, labels or keys.
+- The fiat-rate and chart requests go to CoinGecko and contain only fixed coin
+  ids, the range and the selected currency code; no addresses, labels, keys or
+  balances.
 - Transparent chains are queried by address at the provider listed above.
   That reveals which addresses you care about to that provider. Use your own
   endpoint if that matters to you.
@@ -526,6 +553,9 @@ real helper/config on exit.
   than a couple of Dogecoin addresses.
 - Fiat values are estimates from a cached CoinGecko spot rate, not accounting
   or tax figures; the native balance is authoritative.
+- The chart is CoinGecko market data, downsampled and cached for five minutes;
+  it is not tick data, and the free API can rate-limit a burst of range or
+  currency switches. A chart outage never stops balance checks.
 - `BTC wallet` needs a Blockbook indexer; public instances rate-limit, and the
   default has one fallback. Set `endpoint` to your own Blockbook for a private
   and predictable source. Descriptors are limited to `pkh`, `sh(wpkh)`, `wpkh`
