@@ -12,9 +12,10 @@ block run 0.2.1, from omakit commit 3696bb6e67a3eba4dda9fea94a88afcd34fd2245
   run-supervisor.py  sha256 d872a5fc91f648ba4f9b9654d5cb19bba17a8afa4abb618502a04f47f66a6be1
 
 Local modification 2026-12-04 (marketplace review, HANCORE-linux):
-  Run.qml and run-supervisor.py carry the leader's /proc start time from the
-  supervisor to the detached reaper. The reaper refuses --kill-group without
-  that identity, opens a pidfd for the leader, and holds it through TERM, the
-  grace, and KILL. The start time rejects a pidfd opened after the original
-  leader had gone, so a recycled pgid is never signalled. The hashes above
-  describe the upstream 0.2.1 bodies.
+  Run.qml and run-supervisor.py carry the leader's /proc start time and a
+  per-run id from the supervisor to the detached reaper. The reaper finds the
+  original processes by that id and signals each through its own pidfd, so a
+  recycled pgid is never signalled. The leader start time rejects a reaper
+  started after the original leader had gone. The reaper prints a JSON result
+  and the panel reports its actual outcome. The hashes above describe the
+  upstream 0.2.1 bodies.

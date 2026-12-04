@@ -73,15 +73,21 @@ class ManifestTests(unittest.TestCase):
         with open(os.path.join(ROOT, "omakit", "Run.qml"), encoding="utf-8") as handle:
             source = handle.read()
         self.assertIn("_leaderStart = _int(event.start)", source)
-        self.assertIn("String(_leaderStart)", source)
-        self.assertIn("String(run._leaderStart)", source)
+        self.assertIn("_leaderId = _text(event.runId, 64)", source)
+        self.assertIn("_startCleanup", source)
+        self.assertIn("_cleanupReason", source)
+        self.assertIn("_cleanupFinished", source)
+        self.assertIn('"--run-id"', source)
         self.assertNotIn('"/usr/bin/kill"', source)
         self.assertIn('"--leader-start"', source)
         with open(os.path.join(ROOT, "omakit", "run-supervisor.py"),
                   encoding="utf-8") as handle:
             supervisor = handle.read()
         self.assertIn("def same_leader", supervisor)
-        self.assertIn("--leader-start is required with --kill-group", supervisor)
+        self.assertIn("def run_member", supervisor)
+        self.assertIn("def signal_member", supervisor)
+        self.assertIn("signal.pidfd_send_signal", supervisor)
+        self.assertIn("--kill-group needs --leader-start and --run-id", supervisor)
 
     def test_panel_shows_the_lightning_endpoint(self):
         with open(os.path.join(ROOT, "BarWidget.qml"), encoding="utf-8") as handle:

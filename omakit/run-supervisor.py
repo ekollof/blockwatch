@@ -19,14 +19,14 @@
 # program writes into this pipe through /proc carries no token and is
 # dropped by Run.qml. docs/BLOCKS.md is the contract.
 #
-#   --kill-group PGID --leader-start TICKS --grace-ms N
+#   --kill-group PGID --leader-start TICKS --run-id ID --grace-ms N
 #                                    the detached reaper Run.qml starts from
 #                                    Component.onDestruction and after a
 #                                    supervisor that died without a result:
-#                                    TERM, grace, KILL, nothing printed. The
-#                                    start time keeps the signal bound to the
-#                                    original leader, so a recycled pgid is
-#                                    never signalled.
+#                                    TERM, grace, KILL, one JSON result. Every
+#                                    signal goes through a pidfd for a process
+#                                    still carrying the run id, so a recycled
+#                                    pgid is never signalled.
 import json
 import os
 import re
@@ -66,7 +66,9 @@ WRAPPER_VALUE_OPTIONS = frozenset(["-u", "-C", "-S", "-n", "-s", "-k", "-w", "-E
 POSITIONAL_BEFORE_COMMAND = {"timeout": 1, "flock": 1}
 
 DEFAULTS = {"deadline_ms": 10000, "grace_ms": 1000, "max_bytes": 1048576, "max_lines": 10000,
-            "keep_bytes": 65536, "kill_group": 0, "leader_start": 0, "allow_shell_string": 0}
+            "keep_bytes": 65536, "kill_group": 0, "leader_start": 0, "run_id": "",
+            "allow_shell_string": 0}
+RUN_ENV = "OMAKIT_RUN_ID"
 TOKEN = re.compile(r"^[0-9a-f]{32}$")
 token = ""
 
@@ -185,6 +187,12 @@ def parse(argv):
             opts[key] = 1
             index += 1
             continue
+        if key == "run_id":
+            if index + 1 >= len(argv) or not TOKEN.match(argv[index + 1]):
+                raise SystemExit("run-supervisor: --run-id needs 32 hex characters")
+            opts[key] = argv[index + 1]
+            index += 2
+            continue
         if index + 1 >= len(argv) or not argv[index + 1].isdigit():
             raise SystemExit("run-supervisor: %s needs an integer" % arg)
         opts[key] = int(argv[index + 1])
@@ -239,7 +247,11 @@ def group_members(pgid, leader):
 
 
 def killpg(pgid, sig):
-    """Signal the group; True when the group no longer exists."""
+    """Signal the group; True when the group no longer exists.
+
+    Only the live supervisor calls this, while it still holds the unreaped
+    leader as its child. The detached reaper signals run members by pidfd.
+    """
     try:
         os.killpg(pgid, sig)
         return False
@@ -257,29 +269,73 @@ def wait_empty(pgid, leader, budget_s):
         time.sleep(0.02)
 
 
-def reap_group(pgid, leader_start, grace_ms):
-    """The detached reaper: TERM, grace while polling, KILL, one more wait.
-
-    The pidfd holds the leader's identity through every signal, so the number
-    cannot be recycled underneath the cleanup. The start time rejects a pidfd
-    opened after the original leader had already gone.
-    """
+def run_member(pid, pgid, run_id):
+    """Whether pid is still in this run's original group and carries its id."""
+    found = pgrp_and_state(pid)
+    if not found or found[0] != pgid or found[1] == b"Z":
+        return False
     try:
-        pidfd = os.pidfd_open(pgid)
+        with open("/proc/%d/environ" % pid, "rb") as handle:
+            entries = handle.read().split(b"\0")
     except OSError:
-        return 0
+        return False
+    return ("%s=%s" % (RUN_ENV, run_id)).encode() in entries
+
+
+def run_members(pgid, run_id):
+    """The live original processes still carrying this run's id."""
+    return [int(name) for name in os.listdir("/proc")
+            if name.isdigit() and run_member(int(name), pgid, run_id)]
+
+
+def signal_member(pid, pgid, run_id, sig):
+    """Signal one original process through its pidfd, never a recycled number."""
     try:
-        if not same_leader(pgid, leader_start):
-            return 0
-        if killpg(pgid, signal.SIGTERM):
-            return 0
-        if not wait_empty(pgid, 0, grace_ms / 1000.0):
-            return 0
-        killpg(pgid, signal.SIGKILL)
-        wait_empty(pgid, 0, 1.0)
-        return 0
+        pidfd = os.pidfd_open(pid)
+    except OSError:
+        return False
+    try:
+        if not run_member(pid, pgid, run_id):
+            return False
+        try:
+            signal.pidfd_send_signal(pidfd, sig)
+            return True
+        except OSError:
+            return False
     finally:
         os.close(pidfd)
+
+
+def reap_run(pgid, leader_start, run_id, grace_ms):
+    """The detached reaper: TERM the original processes, grace, KILL, wait.
+
+    Each signal goes through a pidfd opened after the run id is checked, so it
+    can only reach a process that belongs to this run. The numeric group is
+    used to find members, never as the target of a signal.
+    """
+    leader = pgrp_and_state(pgid)
+    if leader and leader[1] != b"Z" and not same_leader(pgid, leader_start):
+        return {"state": "skipped", "reason": "leader identity changed",
+                "matched": 0, "term": 0, "kill": 0, "survivors": 0}
+    initial = run_members(pgid, run_id)
+    if not initial:
+        return {"state": "empty", "matched": 0, "term": 0, "kill": 0, "survivors": 0}
+    term = sum(1 for pid in initial
+               if signal_member(pid, pgid, run_id, signal.SIGTERM))
+    end = time.monotonic() + grace_ms / 1000.0
+    remaining = run_members(pgid, run_id)
+    while remaining and time.monotonic() < end:
+        time.sleep(0.02)
+        remaining = run_members(pgid, run_id)
+    kill = sum(1 for pid in remaining
+               if signal_member(pid, pgid, run_id, signal.SIGKILL))
+    end = time.monotonic() + 1.0
+    survivors = run_members(pgid, run_id)
+    while survivors and time.monotonic() < end:
+        time.sleep(0.02)
+        survivors = run_members(pgid, run_id)
+    return {"state": "done", "matched": len(initial), "term": term,
+            "kill": kill, "survivors": len(survivors)}
 
 
 def close_all_but(keep):
@@ -362,6 +418,7 @@ class Supervisor:
     def __init__(self, opts, cmd):
         self.opts = opts
         self.cmd = cmd
+        self.run_id = os.urandom(16).hex()
         self.t0 = time.monotonic()
         self.deadline = self.t0 + opts["deadline_ms"] / 1000.0
         self.state = "running"
@@ -388,12 +445,14 @@ class Supervisor:
         return int((time.monotonic() - self.t0) * 1000)
 
     def start(self):
+        os.environ[RUN_ENV] = self.run_id
         self.pid, r_out, r_err, self.errno_fd, self.gate_fd = spawn(self.cmd)
         self.pidfd = os.pidfd_open(self.pid)
         self.streams = {r_out: Stream(r_out, self.opts["keep_bytes"]), r_err: Stream(r_err, self.opts["keep_bytes"])}
         self.out, self.err = self.streams[r_out], self.streams[r_err]
         emit({"ev": "leader", "pid": self.pid, "pgid": self.pid,
-              "start": start_time(self.pid) or 0, "atMs": self.now_ms()})
+              "start": start_time(self.pid) or 0, "runId": self.run_id,
+              "atMs": self.now_ms()})
 
     def release(self, run):
         """Open or close the gate: the child execs on a byte, exits unrun on EOF."""
@@ -553,10 +612,14 @@ def main():
     global token
     opts, cmd = parse(sys.argv[1:])
     if opts["kill_group"]:
-        if not opts["leader_start"]:
-            sys.stderr.write("run-supervisor: --leader-start is required with --kill-group\n")
+        if not opts["leader_start"] or not opts["run_id"]:
+            print(json.dumps({"state": "error",
+                              "error": "--kill-group needs --leader-start and --run-id"}))
             return 2
-        return reap_group(opts["kill_group"], opts["leader_start"], opts["grace_ms"])
+        result = reap_run(opts["kill_group"], opts["leader_start"],
+                          opts["run_id"], opts["grace_ms"])
+        print(json.dumps(result, separators=(",", ":")))
+        return 0
     token = read_token()
     return supervise(opts, cmd)
 

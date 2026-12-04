@@ -64,11 +64,17 @@ QtObject {
     property bool _pending: false
     property int _pgid: 0
     property double _leaderStart: 0
+    property string _leaderId: ""
     property double _t0: 0
     property var _result: null
     property string _supervisorErr: ""
     property string _token: ""
     property string _buffer: ""
+    property string _cleanupErr: ""
+    property string _cleanupOut: ""
+    property string _cleanupBase: ""
+    property bool _cleanupActive: false
+    property var _cleanupDone: null
 
     readonly property var _baseEnvironment: ({
         PATH: "/usr/bin",
@@ -91,6 +97,12 @@ QtObject {
         _buffer = ""
         _pgid = 0
         _leaderStart = 0
+        _leaderId = ""
+        _cleanupErr = ""
+        _cleanupOut = ""
+        _cleanupBase = ""
+        _cleanupActive = false
+        _cleanupDone = null
         _token = _newToken()
         _proc.command = _argv()
         _proc.environment = Object.assign({}, _baseEnvironment, environment)
@@ -152,6 +164,7 @@ QtObject {
         if (_pgid !== 0 || _int(event.pgid) === 0) return
         _pgid = _int(event.pgid)
         _leaderStart = _int(event.start)
+        _leaderId = _text(event.runId, 64)
         _proc.write("go\n")
         _proc.stdinEnabled = false
     }
@@ -180,19 +193,73 @@ QtObject {
         return { state: "supervisor-lost", reason: reason, stderr: _plain(_supervisorErr).slice(0, 4096) }
     }
 
-    // The supervisor is gone without a valid result: whatever it started is
-    // ended by the detached reaper when its leader identity is known, and the
-    // result says so.
-    function _reap(reason) {
-        if (_pgid !== 0) {
-            if (_leaderStart !== 0) {
-                Quickshell.execDetached(["/usr/bin/python3", "-I", "-S", "-B", supervisor, "--kill-group", String(_pgid), "--leader-start", String(_leaderStart), "--grace-ms", String(graceMs)])
-                reason += "; the group " + _pgid + " was sent TERM and, after the grace, KILL by a detached reaper"
-            } else {
-                reason += "; the group " + _pgid + " was not signalled because its leader identity is unknown"
-            }
+    function _canCleanup() {
+        return _pgid !== 0 && _leaderStart !== 0 && _leaderId !== ""
+    }
+
+    function _cleanupArgs() {
+        return ["/usr/bin/python3", "-I", "-S", "-B", supervisor,
+                "--kill-group", String(_pgid), "--leader-start", String(_leaderStart),
+                "--run-id", _leaderId, "--grace-ms", String(graceMs)]
+    }
+
+    function _startCleanup(base, done) {
+        if (_cleanupActive) return false
+        _cleanupActive = true
+        _cleanupBase = base
+        _cleanupDone = done
+        _cleanupErr = ""
+        _cleanupOut = ""
+        _cleanup.command = _cleanupArgs()
+        _cleanupTimer.interval = graceMs + 4000
+        _cleanupTimer.start()
+        _cleanup.running = true
+        return true
+    }
+
+    function _cleanupFinished(extra) {
+        if (!_cleanupActive) return
+        _cleanupActive = false
+        _cleanupTimer.stop()
+        var done = _cleanupDone
+        _cleanupDone = null
+        if (done) done(_cleanupBase + extra)
+    }
+
+    function _cleanupReason() {
+        var text = String(_cleanupOut || "").trim()
+        if (text === "") {
+            const detail = _text(_cleanupErr, 200)
+            return "; the cleanup reaper exited without a result"
+                + (detail ? ": " + detail : "")
         }
-        _finish(_lost(reason))
+        var info = null
+        try { info = JSON.parse(text) } catch (error) { info = null }
+        if (!info || typeof info !== "object")
+            return "; the cleanup reaper returned an unreadable result"
+        if (info.state === "done") {
+            const count = _int(info.matched)
+            return "; the reaper signalled " + count + " original process"
+                + (count === 1 ? "" : "es") + " (TERM " + _int(info.term)
+                + ", KILL " + _int(info.kill) + "), survivors " + _int(info.survivors)
+        }
+        if (info.state === "empty") return "; the reaper found no processes carrying the run id"
+        if (info.state === "skipped") return "; the reaper refused: " + _text(info.reason, 200)
+        if (info.state === "error") return "; the reaper failed: " + _text(info.error, 200)
+        return "; the reaper returned state " + _text(info.state, 40)
+    }
+
+    // The supervisor is gone without a valid result: whatever it started is
+    // ended by the reaper when its leader identity is known, and the result
+    // carries the reaper's actual outcome.
+    function _reap(reason) {
+        if (_canCleanup()) {
+            _startCleanup(reason, function(text) { _finish(_lost(text)) })
+        } else {
+            if (_pgid !== 0)
+                reason += "; the group was not signalled because its leader identity is unknown"
+            _finish(_lost(reason))
+        }
     }
 
     function _onExited(code, status) {
@@ -223,15 +290,30 @@ QtObject {
     property Timer _backstop: Timer {
         onTriggered: {
             var why = "no result " + run._backstop.interval + " ms after start"
-            if (run._pgid !== 0 && run._leaderStart !== 0) {
-                Quickshell.execDetached(["/usr/bin/python3", "-I", "-S", "-B", run.supervisor, "--kill-group", String(run._pgid), "--leader-start", String(run._leaderStart), "--grace-ms", String(run.graceMs)])
-                why += "; the group was sent TERM and, after the grace, KILL"
-            } else if (run._pgid !== 0) {
-                why += "; the group was not signalled because its leader identity is unknown"
+            if (run._canCleanup()) {
+                run._startCleanup(why, function(text) { run._finish(run._lost(text)) })
+            } else {
+                if (run._pgid !== 0)
+                    why += "; the group was not signalled because its leader identity is unknown"
+                run._finish(run._lost(why))
             }
             run._proc.signal(9)
-            run._finish(run._lost(why))
         }
+    }
+
+    property Timer _cleanupTimer: Timer {
+        onTriggered: {
+            if (run._cleanup.running) run._cleanup.signal(9)
+            run._cleanupFinished("; the cleanup reaper timed out; result unknown")
+        }
+    }
+
+    property Process _cleanup: Process {
+        clearEnvironment: true
+        stdinEnabled: false
+        stdout: SplitParser { splitMarker: ""; onRead: text => run._cleanupOut += text }
+        stderr: SplitParser { splitMarker: ""; onRead: text => { if (run._cleanupErr.length < 4096) run._cleanupErr += String(text).slice(0, 4096) } }
+        onExited: (code, status) => Qt.callLater(function() { run._cleanupFinished(run._cleanupReason()) })
     }
 
     property Process _proc: Process {
@@ -250,8 +332,8 @@ QtObject {
         // known: TERM, the grace, KILL. A run whose leader this file never
         // learned is still behind the supervisor's gate and exits unrun when
         // the supervisor dies.
-        if (_state === "running" && _pgid !== 0 && _leaderStart !== 0) {
-            Quickshell.execDetached(["/usr/bin/python3", "-I", "-S", "-B", supervisor, "--kill-group", String(_pgid), "--leader-start", String(_leaderStart), "--grace-ms", String(graceMs)])
+        if (_state === "running" && _canCleanup()) {
+            Quickshell.execDetached(["/usr/bin/python3", "-I", "-S", "-B", supervisor, "--kill-group", String(_pgid), "--leader-start", String(_leaderStart), "--run-id", _leaderId, "--grace-ms", String(graceMs)])
         }
     }
 }

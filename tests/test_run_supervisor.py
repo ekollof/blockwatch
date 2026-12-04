@@ -1,9 +1,10 @@
-"""Behavioral checks for the detached Run reaper's leader identity."""
+"""Behavioral checks for the detached Run reaper's run identity."""
 
 import json
 import os
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -48,42 +49,107 @@ def terminate(proc):
             stream.close()
 
 
-def run_reaper(pgid, leader_start=None, grace_ms="100"):
+def run_reaper(pgid, leader_start=None, run_id=None, grace_ms="100"):
     command = [sys.executable, "-I", "-S", "-B", SUPERVISOR,
                "--kill-group", str(pgid), "--grace-ms", grace_ms]
     if leader_start is not None:
         command.extend(["--leader-start", str(leader_start)])
+    if run_id is not None:
+        command.extend(["--run-id", run_id])
     return subprocess.run(command, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, timeout=5)
 
 
+def reaper_state(result):
+    return json.loads(result.stdout)["state"]
+
+
+def kill_pid(pid):
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 class ReaperIdentityTests(unittest.TestCase):
-    def sleeper(self):
-        proc = subprocess.Popen([SLEEP, "30"], start_new_session=True)
+    def sleeper(self, run_id):
+        environment = dict(os.environ)
+        environment["OMAKIT_RUN_ID"] = run_id
+        proc = subprocess.Popen([SLEEP, "30"], start_new_session=True,
+                                env=environment)
         self.addCleanup(terminate, proc)
         return proc, process_start(proc.pid)
 
     def test_matching_identity_terminates_the_group(self):
-        proc, start = self.sleeper()
-        result = run_reaper(proc.pid, start)
+        run_id = os.urandom(16).hex()
+        proc, start = self.sleeper(run_id)
+        result = run_reaper(proc.pid, start, run_id)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(reaper_state(result), "done")
         proc.wait(timeout=2)
         self.assertNotEqual(proc.returncode, 0)
 
-    def test_mismatched_identity_does_not_signal(self):
-        proc, start = self.sleeper()
-        result = run_reaper(proc.pid, start + 1)
+    def test_wrong_leader_start_does_not_signal(self):
+        run_id = os.urandom(16).hex()
+        proc, start = self.sleeper(run_id)
+        result = run_reaper(proc.pid, start + 1, run_id)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(reaper_state(result), "skipped")
         time.sleep(0.3)
         self.assertIsNone(proc.poll())
 
-    def test_missing_identity_is_refused(self):
-        proc, _start = self.sleeper()
-        result = run_reaper(proc.pid)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b"--leader-start", result.stderr)
+    def test_wrong_run_id_does_not_signal(self):
+        run_id = os.urandom(16).hex()
+        proc, start = self.sleeper(run_id)
+        result = run_reaper(proc.pid, start, "b" * 32)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(reaper_state(result), "empty")
         time.sleep(0.3)
         self.assertIsNone(proc.poll())
+
+    def test_missing_leader_start_is_refused(self):
+        run_id = os.urandom(16).hex()
+        proc, _start = self.sleeper(run_id)
+        result = run_reaper(proc.pid, run_id=run_id)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(reaper_state(result), "error")
+        time.sleep(0.3)
+        self.assertIsNone(proc.poll())
+
+    def test_missing_run_id_is_refused(self):
+        proc, start = self.sleeper(os.urandom(16).hex())
+        result = run_reaper(proc.pid, start)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(reaper_state(result), "error")
+        time.sleep(0.3)
+        self.assertIsNone(proc.poll())
+
+    def test_reaper_signals_only_run_members(self):
+        run_id = os.urandom(16).hex()
+        script = (
+            "import os, subprocess\n"
+            "env = {k: v for k, v in os.environ.items() if k != 'OMAKIT_RUN_ID'}\n"
+            "child = subprocess.Popen(['/bin/sleep', '30'], env=env)\n"
+            "print(child.pid, flush=True)\n"
+            "subprocess.run(['/bin/sleep', '30'])\n"
+        )
+        environment = dict(os.environ)
+        environment["OMAKIT_RUN_ID"] = run_id
+        proc = subprocess.Popen([sys.executable, "-c", script], text=True,
+                                stdout=subprocess.PIPE, start_new_session=True,
+                                env=environment)
+        self.addCleanup(terminate, proc)
+        ready = select.select([proc.stdout], [], [], 2)[0]
+        self.assertTrue(ready, "the group leader did not report its child")
+        child_pid = int(proc.stdout.readline())
+        self.addCleanup(kill_pid, child_pid)
+        start = process_start(proc.pid)
+        result = run_reaper(proc.pid, start, run_id)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(reaper_state(result), "done")
+        proc.wait(timeout=2)
+        time.sleep(0.3)
+        self.assertTrue(alive(child_pid))
 
 
 class SupervisorIdentityTests(unittest.TestCase):
@@ -103,7 +169,7 @@ class SupervisorIdentityTests(unittest.TestCase):
         self.assertTrue(line.startswith(token + " "), line)
         event = json.loads(line.split(" ", 1)[1])
         self.assertEqual(event["ev"], "leader")
-        self.addCleanup(run_reaper, event["pgid"], event["start"])
+        self.addCleanup(run_reaper, event["pgid"], event["start"], event["runId"])
         proc.stdin.write("go\n")
         proc.stdin.flush()
         deadline = time.monotonic() + 2
@@ -121,24 +187,37 @@ class SupervisorIdentityTests(unittest.TestCase):
         _proc, event = self.start_supervised()
         self.assertGreater(event["start"], 0)
         self.assertEqual(event["pgid"], event["pid"])
+        self.assertRegex(event["runId"], r"^[0-9a-f]{32}$")
 
     def test_reported_identity_kills_after_supervisor_loss(self):
         proc, event = self.start_supervised()
         proc.kill()
         proc.wait()
-        result = run_reaper(event["pgid"], event["start"])
+        result = run_reaper(event["pgid"], event["start"], event["runId"])
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(reaper_state(result), "done")
         deadline = time.monotonic() + 2
         while alive(event["pid"]) and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertFalse(alive(event["pid"]))
 
-    def test_mismatched_identity_does_not_signal_the_supervised_group(self):
+    def test_wrong_leader_start_does_not_signal_the_supervised_group(self):
         proc, event = self.start_supervised()
         proc.kill()
         proc.wait()
-        result = run_reaper(event["pgid"], event["start"] + 1)
+        result = run_reaper(event["pgid"], event["start"] + 1, event["runId"])
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(reaper_state(result), "skipped")
+        time.sleep(0.3)
+        self.assertTrue(alive(event["pid"]))
+
+    def test_wrong_run_id_does_not_signal_the_supervised_group(self):
+        proc, event = self.start_supervised()
+        proc.kill()
+        proc.wait()
+        result = run_reaper(event["pgid"], event["start"], "b" * 32)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(reaper_state(result), "empty")
         time.sleep(0.3)
         self.assertTrue(alive(event["pid"]))
 
