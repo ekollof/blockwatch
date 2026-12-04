@@ -19,10 +19,14 @@
 # program writes into this pipe through /proc carries no token and is
 # dropped by Run.qml. docs/BLOCKS.md is the contract.
 #
-#   --kill-group PGID --grace-ms N   the detached reaper Run.qml starts from
+#   --kill-group PGID --leader-start TICKS --grace-ms N
+#                                    the detached reaper Run.qml starts from
 #                                    Component.onDestruction and after a
 #                                    supervisor that died without a result:
-#                                    TERM, grace, KILL, nothing printed
+#                                    TERM, grace, KILL, nothing printed. The
+#                                    start time keeps the signal bound to the
+#                                    original leader, so a recycled pgid is
+#                                    never signalled.
 import json
 import os
 import re
@@ -62,7 +66,7 @@ WRAPPER_VALUE_OPTIONS = frozenset(["-u", "-C", "-S", "-n", "-s", "-k", "-w", "-E
 POSITIONAL_BEFORE_COMMAND = {"timeout": 1, "flock": 1}
 
 DEFAULTS = {"deadline_ms": 10000, "grace_ms": 1000, "max_bytes": 1048576, "max_lines": 10000,
-            "keep_bytes": 65536, "kill_group": 0, "allow_shell_string": 0}
+            "keep_bytes": 65536, "kill_group": 0, "leader_start": 0, "allow_shell_string": 0}
 TOKEN = re.compile(r"^[0-9a-f]{32}$")
 token = ""
 
@@ -201,6 +205,27 @@ def pgrp_and_state(pid):
     return int(rest[2]), rest[0]
 
 
+def start_time(pid):
+    """The /proc start time (field 22) of a pid, or None when it is gone."""
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as handle:
+            stat = handle.read()
+    except OSError:
+        return None
+    rest = stat[stat.rfind(b")") + 2:].split()
+    if len(rest) < 20:
+        return None
+    try:
+        return int(rest[19])
+    except ValueError:
+        return None
+
+
+def same_leader(pgid, leader_start):
+    """Whether the current pgid leader is the process this run started."""
+    return leader_start > 0 and start_time(pgid) == leader_start
+
+
 def group_members(pgid, leader):
     """The live pids in the group other than the leader; a zombie is not live."""
     live = []
@@ -232,15 +257,29 @@ def wait_empty(pgid, leader, budget_s):
         time.sleep(0.02)
 
 
-def reap_group(pgid, grace_ms):
-    """The detached reaper: TERM, grace while polling, KILL, one more wait."""
-    if killpg(pgid, signal.SIGTERM):
+def reap_group(pgid, leader_start, grace_ms):
+    """The detached reaper: TERM, grace while polling, KILL, one more wait.
+
+    The pidfd holds the leader's identity through every signal, so the number
+    cannot be recycled underneath the cleanup. The start time rejects a pidfd
+    opened after the original leader had already gone.
+    """
+    try:
+        pidfd = os.pidfd_open(pgid)
+    except OSError:
         return 0
-    if not wait_empty(pgid, 0, grace_ms / 1000.0):
+    try:
+        if not same_leader(pgid, leader_start):
+            return 0
+        if killpg(pgid, signal.SIGTERM):
+            return 0
+        if not wait_empty(pgid, 0, grace_ms / 1000.0):
+            return 0
+        killpg(pgid, signal.SIGKILL)
+        wait_empty(pgid, 0, 1.0)
         return 0
-    killpg(pgid, signal.SIGKILL)
-    wait_empty(pgid, 0, 1.0)
-    return 0
+    finally:
+        os.close(pidfd)
 
 
 def close_all_but(keep):
@@ -353,7 +392,8 @@ class Supervisor:
         self.pidfd = os.pidfd_open(self.pid)
         self.streams = {r_out: Stream(r_out, self.opts["keep_bytes"]), r_err: Stream(r_err, self.opts["keep_bytes"])}
         self.out, self.err = self.streams[r_out], self.streams[r_err]
-        emit({"ev": "leader", "pid": self.pid, "pgid": self.pid, "atMs": self.now_ms()})
+        emit({"ev": "leader", "pid": self.pid, "pgid": self.pid,
+              "start": start_time(self.pid) or 0, "atMs": self.now_ms()})
 
     def release(self, run):
         """Open or close the gate: the child execs on a byte, exits unrun on EOF."""
@@ -513,7 +553,10 @@ def main():
     global token
     opts, cmd = parse(sys.argv[1:])
     if opts["kill_group"]:
-        return reap_group(opts["kill_group"], opts["grace_ms"])
+        if not opts["leader_start"]:
+            sys.stderr.write("run-supervisor: --leader-start is required with --kill-group\n")
+            return 2
+        return reap_group(opts["kill_group"], opts["leader_start"], opts["grace_ms"])
     token = read_token()
     return supervise(opts, cmd)
 

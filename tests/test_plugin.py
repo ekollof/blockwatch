@@ -69,6 +69,20 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("--identifier-from-env", source)
         self.assertIn("BLOCKWATCH_IDENTIFIER", source)
 
+    def test_run_block_binds_leader_identity(self):
+        with open(os.path.join(ROOT, "omakit", "Run.qml"), encoding="utf-8") as handle:
+            source = handle.read()
+        self.assertIn("_leaderStart = _int(event.start)", source)
+        self.assertIn("String(_leaderStart)", source)
+        self.assertIn("String(run._leaderStart)", source)
+        self.assertNotIn('"/usr/bin/kill"', source)
+        self.assertIn('"--leader-start"', source)
+        with open(os.path.join(ROOT, "omakit", "run-supervisor.py"),
+                  encoding="utf-8") as handle:
+            supervisor = handle.read()
+        self.assertIn("def same_leader", supervisor)
+        self.assertIn("--leader-start is required with --kill-group", supervisor)
+
     def test_panel_shows_the_lightning_endpoint(self):
         with open(os.path.join(ROOT, "BarWidget.qml"), encoding="utf-8") as handle:
             source = handle.read()

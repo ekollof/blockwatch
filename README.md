@@ -466,11 +466,13 @@ and native balances continue to update if CoinGecko is unavailable.
 - A Monero view key is sent only to the configured light wallet server (or
   stays local with `wallet-rpc`). Treat a third-party LWS as you would any
   other service that can see your incoming history.
-- A Blink API key is sent only to `api.blink.sv` and stored in the `0600`
-  config. A key with the `Read` scope can see your whole Blink history, so
-  treat it like a password and do not reuse an admin or `Write` key. Blink is
-  custodial: using it means trusting Blink with the sats, which is a different
-  trade-off from watching a self-custody address.
+- A Blink API key is sent only to the configured Blink endpoint and stored in
+  the `0600` config. The default is `https://api.blink.sv/graphql`, and the
+  panel shows the endpoint above the key field. A key with the `Read` scope can see
+  your whole Blink history, so treat it like a password and do not reuse an
+  admin or `Write` key. Blink is custodial: using it means trusting Blink with
+  the sats, which is a different trade-off from watching a self-custody
+  address.
 - Custom XMR server URLs are stored in the config and shown in the form. Do
   not put credentials or tokens in those URLs; `wallet-rpc` has separate
   `authUser`/`authPass` fields for Basic auth.

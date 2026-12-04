@@ -63,6 +63,7 @@ QtObject {
     property bool _started: false
     property bool _pending: false
     property int _pgid: 0
+    property double _leaderStart: 0
     property double _t0: 0
     property var _result: null
     property string _supervisorErr: ""
@@ -89,6 +90,7 @@ QtObject {
         _supervisorErr = ""
         _buffer = ""
         _pgid = 0
+        _leaderStart = 0
         _token = _newToken()
         _proc.command = _argv()
         _proc.environment = Object.assign({}, _baseEnvironment, environment)
@@ -144,11 +146,12 @@ QtObject {
         else if (event.ev === "result" && !_result) _result = _checked(event)
     }
 
-    // The first leader line names the group; the acknowledgement releases the
-    // supervisor's gate, and stdin closes behind it.
+    // The first leader line names the group and its start-time identity; the
+    // acknowledgement releases the supervisor's gate, and stdin closes behind it.
     function _leader(event) {
         if (_pgid !== 0 || _int(event.pgid) === 0) return
         _pgid = _int(event.pgid)
+        _leaderStart = _int(event.start)
         _proc.write("go\n")
         _proc.stdinEnabled = false
     }
@@ -178,11 +181,16 @@ QtObject {
     }
 
     // The supervisor is gone without a valid result: whatever it started is
-    // ended by the detached reaper, and the result says so.
+    // ended by the detached reaper when its leader identity is known, and the
+    // result says so.
     function _reap(reason) {
         if (_pgid !== 0) {
-            Quickshell.execDetached(["/usr/bin/python3", "-I", "-S", "-B", supervisor, "--kill-group", String(_pgid), "--grace-ms", String(graceMs)])
-            reason += "; the group " + _pgid + " was sent TERM and, after the grace, KILL by a detached reaper"
+            if (_leaderStart !== 0) {
+                Quickshell.execDetached(["/usr/bin/python3", "-I", "-S", "-B", supervisor, "--kill-group", String(_pgid), "--leader-start", String(_leaderStart), "--grace-ms", String(graceMs)])
+                reason += "; the group " + _pgid + " was sent TERM and, after the grace, KILL by a detached reaper"
+            } else {
+                reason += "; the group " + _pgid + " was not signalled because its leader identity is unknown"
+            }
         }
         _finish(_lost(reason))
     }
@@ -214,9 +222,15 @@ QtObject {
 
     property Timer _backstop: Timer {
         onTriggered: {
-            if (run._pgid !== 0) Quickshell.execDetached(["/usr/bin/kill", "-s", "KILL", "--", "-" + run._pgid])
+            var why = "no result " + run._backstop.interval + " ms after start"
+            if (run._pgid !== 0 && run._leaderStart !== 0) {
+                Quickshell.execDetached(["/usr/bin/python3", "-I", "-S", "-B", run.supervisor, "--kill-group", String(run._pgid), "--leader-start", String(run._leaderStart), "--grace-ms", String(run.graceMs)])
+                why += "; the group was sent TERM and, after the grace, KILL"
+            } else if (run._pgid !== 0) {
+                why += "; the group was not signalled because its leader identity is unknown"
+            }
             run._proc.signal(9)
-            run._finish(run._lost("no result " + run._backstop.interval + " ms after start; the group was sent KILL"))
+            run._finish(run._lost(why))
         }
     }
 
@@ -232,11 +246,12 @@ QtObject {
 
     Component.onDestruction: {
         // The Process destructor SIGKILLs the supervisor right after this, so
-        // the group is ended by a detached reaper: TERM, the grace, KILL. A
-        // run whose leader this file never learned is still behind the
-        // supervisor's gate and exits unrun when the supervisor dies.
-        if (_state === "running" && _pgid !== 0) {
-            Quickshell.execDetached(["/usr/bin/python3", "-I", "-S", "-B", supervisor, "--kill-group", String(_pgid), "--grace-ms", String(graceMs)])
+        // the group is ended by a detached reaper when its leader identity is
+        // known: TERM, the grace, KILL. A run whose leader this file never
+        // learned is still behind the supervisor's gate and exits unrun when
+        // the supervisor dies.
+        if (_state === "running" && _pgid !== 0 && _leaderStart !== 0) {
+            Quickshell.execDetached(["/usr/bin/python3", "-I", "-S", "-B", supervisor, "--kill-group", String(_pgid), "--leader-start", String(_leaderStart), "--grace-ms", String(graceMs)])
         }
     }
 }
