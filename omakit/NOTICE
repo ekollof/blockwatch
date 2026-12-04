@@ -15,7 +15,8 @@ Local modification 2026-12-04 (marketplace review, HANCORE-linux):
   Run.qml and run-supervisor.py carry the leader's /proc start time and a
   per-run id from the supervisor to the detached reaper. The reaper finds the
   original processes by that id and signals each through its own pidfd, so a
-  recycled pgid is never signalled. The leader start time rejects a reaper
-  started after the original leader had gone. The reaper prints a JSON result
-  and the panel reports its actual outcome. The hashes above describe the
-  upstream 0.2.1 bodies.
+  recycled pgid is never signalled. The known leader is covered by its start
+  time even before its exec has made the run id visible. The leader start time
+  rejects a reaper started after the original leader had gone. The reaper
+  prints a JSON result and the panel reports its actual outcome. The hashes
+  above describe the upstream 0.2.1 bodies.

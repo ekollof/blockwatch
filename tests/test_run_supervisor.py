@@ -98,14 +98,17 @@ class ReaperIdentityTests(unittest.TestCase):
         time.sleep(0.3)
         self.assertIsNone(proc.poll())
 
-    def test_wrong_run_id_does_not_signal(self):
-        run_id = os.urandom(16).hex()
-        proc, start = self.sleeper(run_id)
-        result = run_reaper(proc.pid, start, "b" * 32)
+    def test_known_leader_is_covered_before_exec(self):
+        # A released child waiting to exec has no run id in /proc yet; the
+        # leader start time is the only identity available.
+        proc = subprocess.Popen([SLEEP, "30"], start_new_session=True)
+        self.addCleanup(terminate, proc)
+        start = process_start(proc.pid)
+        result = run_reaper(proc.pid, start, os.urandom(16).hex())
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(reaper_state(result), "empty")
-        time.sleep(0.3)
-        self.assertIsNone(proc.poll())
+        self.assertEqual(reaper_state(result), "done")
+        proc.wait(timeout=2)
+        self.assertNotEqual(proc.returncode, 0)
 
     def test_missing_leader_start_is_refused(self):
         run_id = os.urandom(16).hex()
@@ -208,16 +211,6 @@ class SupervisorIdentityTests(unittest.TestCase):
         result = run_reaper(event["pgid"], event["start"] + 1, event["runId"])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(reaper_state(result), "skipped")
-        time.sleep(0.3)
-        self.assertTrue(alive(event["pid"]))
-
-    def test_wrong_run_id_does_not_signal_the_supervised_group(self):
-        proc, event = self.start_supervised()
-        proc.kill()
-        proc.wait()
-        result = run_reaper(event["pgid"], event["start"], "b" * 32)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(reaper_state(result), "empty")
         time.sleep(0.3)
         self.assertTrue(alive(event["pid"]))
 

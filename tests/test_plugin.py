@@ -85,6 +85,8 @@ class ManifestTests(unittest.TestCase):
             supervisor = handle.read()
         self.assertIn("def same_leader", supervisor)
         self.assertIn("def run_member", supervisor)
+        self.assertIn("def run_targets", supervisor)
+        self.assertIn("targets.add(pgid)", supervisor)
         self.assertIn("def signal_member", supervisor)
         self.assertIn("signal.pidfd_send_signal", supervisor)
         self.assertIn("--kill-group needs --leader-start and --run-id", supervisor)

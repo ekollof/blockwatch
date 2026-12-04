@@ -288,14 +288,33 @@ def run_members(pgid, run_id):
             if name.isdigit() and run_member(int(name), pgid, run_id)]
 
 
-def signal_member(pid, pgid, run_id, sig):
+def run_targets(pgid, leader_start, run_id):
+    """The run members, including the known leader before its exec.
+
+    A child released from the gate may still be between the gate byte and
+    execve, where /proc still shows the supervisor's old environment and the
+    run id is not visible. The leader's start time is already known, so cover
+    it explicitly; every other process must still carry the run id.
+    """
+    targets = set(run_members(pgid, run_id))
+    leader = pgrp_and_state(pgid)
+    if leader and leader[1] != b"Z" and same_leader(pgid, leader_start):
+        targets.add(pgid)
+    return sorted(targets)
+
+
+def signal_member(pid, pgid, run_id, leader_start, sig):
     """Signal one original process through its pidfd, never a recycled number."""
     try:
         pidfd = os.pidfd_open(pid)
     except OSError:
         return False
     try:
-        if not run_member(pid, pgid, run_id):
+        if pid == pgid and same_leader(pgid, leader_start):
+            found = pgrp_and_state(pid)
+            if not found or found[1] == b"Z":
+                return False
+        elif not run_member(pid, pgid, run_id):
             return False
         try:
             signal.pidfd_send_signal(pidfd, sig)
@@ -317,23 +336,23 @@ def reap_run(pgid, leader_start, run_id, grace_ms):
     if leader and leader[1] != b"Z" and not same_leader(pgid, leader_start):
         return {"state": "skipped", "reason": "leader identity changed",
                 "matched": 0, "term": 0, "kill": 0, "survivors": 0}
-    initial = run_members(pgid, run_id)
+    initial = run_targets(pgid, leader_start, run_id)
     if not initial:
         return {"state": "empty", "matched": 0, "term": 0, "kill": 0, "survivors": 0}
     term = sum(1 for pid in initial
-               if signal_member(pid, pgid, run_id, signal.SIGTERM))
+               if signal_member(pid, pgid, run_id, leader_start, signal.SIGTERM))
     end = time.monotonic() + grace_ms / 1000.0
-    remaining = run_members(pgid, run_id)
+    remaining = run_targets(pgid, leader_start, run_id)
     while remaining and time.monotonic() < end:
         time.sleep(0.02)
-        remaining = run_members(pgid, run_id)
+        remaining = run_targets(pgid, leader_start, run_id)
     kill = sum(1 for pid in remaining
-               if signal_member(pid, pgid, run_id, signal.SIGKILL))
+               if signal_member(pid, pgid, run_id, leader_start, signal.SIGKILL))
     end = time.monotonic() + 1.0
-    survivors = run_members(pgid, run_id)
+    survivors = run_targets(pgid, leader_start, run_id)
     while survivors and time.monotonic() < end:
         time.sleep(0.02)
-        survivors = run_members(pgid, run_id)
+        survivors = run_targets(pgid, leader_start, run_id)
     return {"state": "done", "matched": len(initial), "term": term,
             "kill": kill, "survivors": len(survivors)}
 
