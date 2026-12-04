@@ -83,7 +83,9 @@ The same operations are available without the UI:
 BW=~/.config/omarchy/plugins/io.github.ekollof.blockwatch/bin/blockwatch
 
 $BW add --chain btc --address bc1q... --label "Cold storage"
-$BW add --chain btcwallet --address xpub6... --label "Main wallet"
+# Keep a whole-wallet descriptor out of argv:
+read -rsp "Wallet xpub or descriptor: " BLOCKWATCH_ADDRESS; echo; export BLOCKWATCH_ADDRESS
+$BW add --chain btcwallet --address-from-env --label "Main wallet"
 $BW add --chain eth --address 0x... --label "Treasury"
 $BW add --chain doge --address D... --api-key-from-env   # set BLOCKWATCH_API_KEY first
 $BW add --chain lightning --address name@blink.sv \
@@ -124,7 +126,9 @@ to a changed endpoint: pass the new provider's credential explicitly with
 token chosen for one provider cannot follow an endpoint change to another.
 The panel rotates a Blink key by exporting it as `BLOCKWATCH_API_KEY` and
 passing `--api-key-from-env`, an explicit "use this new key" signal; the key
-itself never appears in argv.
+itself never appears in argv. When a Lightning watch uses a custom endpoint,
+pass that `--endpoint` with the replacement key; the helper refuses to bind a
+new key to a custom endpoint the caller did not name.
 
 Custom XMR servers are remembered automatically when a watch using one is
 saved. They can also be managed directly:
@@ -198,10 +202,13 @@ indexer which script type to derive. A wallet that exports `zpub` or `ypub`
 already carries that information and can be pasted as-is. Blockwatch also puts
 this hint in the row when a bare xpub reports 0.
 
+Set `BLOCKWATCH_ADDRESS` to the descriptor and pass `--address-from-env` so it
+stays out of `ps`:
+
 ```bash
-$BW add --chain btcwallet --address xpub6... --label "Main wallet"
-$BW add --chain btcwallet --address 'wpkh(xpub6...)' --label "Native SegWit"
-$BW add --chain btcwallet --address 'tr(xpub6...)' --label "Taproot"
+$BW add --chain btcwallet --address-from-env --label "Main wallet"   # xpub6...
+$BW add --chain btcwallet --address-from-env --label "Native SegWit" # wpkh(xpub6...)
+$BW add --chain btcwallet --address-from-env --label "Taproot"       # tr(xpub6...)
 ```
 
 ## Lightning: reading sats from Blink

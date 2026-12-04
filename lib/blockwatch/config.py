@@ -472,6 +472,17 @@ def _update_address_unlocked(identifier, raw, path=None):
     chain_changed = "chain" in raw and raw["chain"] != existing["chain"]
     endpoint_changed = "endpoint" in raw and raw["endpoint"] != existing.get("endpoint")
     mode_changed = "mode" in raw and raw["mode"] != existing.get("mode")
+    if (
+        existing.get("chain") == "lightning"
+        and not chain_changed
+        and raw.get("apiKey")
+        and "endpoint" not in raw
+        and existing.get("endpoint") != CHAINS["lightning"].endpoint
+    ):
+        # A replacement key belongs to the endpoint it was entered for. Do not
+        # keep a custom endpoint the caller did not name.
+        raise BlockwatchError(
+            "an endpoint is required to replace a Lightning key on a custom endpoint")
     if chain_changed:
         for key in ("endpoint", "mode", "viewKey", "apiKey", "authUser", "authPass"):
             merged.pop(key, None)

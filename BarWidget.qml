@@ -101,6 +101,7 @@ BarWidget {
   property string editingChain: ""
   property bool editingHasViewKey: false
   property bool editingHasApiKey: false
+  property string editingEndpoint: ""
 
   readonly property bool editing: editingId !== ""
   readonly property bool editTargetChanged: editing
@@ -145,6 +146,12 @@ BarWidget {
         return String(list[i].endpoint || "")
     }
     return "https://api.blink.sv/graphql"
+  }
+  readonly property string lightningEditEndpoint: {
+    if (root.addEndpoint) return root.addEndpoint
+    if (root.editing && root.editingChain === "lightning")
+      return root.editingEndpoint
+    return root.lightningEndpoint
   }
 
   readonly property string barText: {
@@ -398,6 +405,7 @@ BarWidget {
     root.editingChain = ""
     root.editingHasViewKey = false
     root.editingHasApiKey = false
+    root.editingEndpoint = ""
   }
 
   function openAddForm() {
@@ -413,6 +421,7 @@ BarWidget {
     root.editingChain = String(entry.chain || "btc")
     root.editingHasViewKey = entry.hasViewKey === true
     root.editingHasApiKey = entry.hasApiKey === true
+    root.editingEndpoint = String(entry.endpoint || "")
     root.addChain = String(entry.chain || "btc")
     root.addAddress = String(entry.address || "")
     root.addLabel = String(entry.label || "")
@@ -456,13 +465,15 @@ BarWidget {
       root.addError = strings.t("popup.apiKeyMissing")
       return
     }
+    var endpoint = root.addChain === "lightning"
+      ? root.lightningEditEndpoint : root.addEndpoint
     if (root.editing) {
       backend.updateAddress(root.editingId, root.addChain, address, root.addLabel,
-                            root.addViewKey, mode, root.addEndpoint,
+                            root.addViewKey, mode, endpoint,
                             root.addApiKey)
     } else {
       backend.addAddress(root.addChain, address, root.addLabel,
-                         root.addViewKey, mode, root.addEndpoint,
+                         root.addViewKey, mode, endpoint,
                          root.addApiKey)
     }
   }
@@ -887,8 +898,8 @@ BarWidget {
           width: parent.width
           visible: root.addChain === "lightning"
           text: strings.t("popup.apiKeyEndpoint") + " "
-            + (root.addEndpoint || root.lightningEndpoint)
-          color: root.addEndpoint && root.addEndpoint !== root.lightningEndpoint
+            + root.lightningEditEndpoint
+          color: root.lightningEditEndpoint !== root.lightningEndpoint
             ? root.foreground : root.faint
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption

@@ -784,6 +784,29 @@ class UpdateTests(TempFiles):
         self.assertEqual(updated["address"], other)
         self.assertEqual(updated["apiKey"], BLINK_API_KEY + "_new")
 
+    def test_custom_lightning_key_update_needs_the_endpoint(self):
+        endpoint = "https://blink.example.org/graphql"
+        entry = add_address({"chain": "lightning", "address": LIGHTNING_ADDRESS,
+                             "apiKey": BLINK_API_KEY, "endpoint": endpoint},
+                            self.config)
+        with self.assertRaisesRegex(BlockwatchError, "endpoint"):
+            update_address(entry["id"], {"apiKey": BLINK_API_KEY + "_new"},
+                           self.config)
+        _, updated = update_address(entry["id"], {
+            "apiKey": BLINK_API_KEY + "_new",
+            "endpoint": endpoint,
+        }, self.config)
+        self.assertEqual(updated["endpoint"], endpoint)
+        self.assertEqual(updated["apiKey"], BLINK_API_KEY + "_new")
+
+    def test_default_lightning_key_update_keeps_the_default_endpoint(self):
+        entry = add_address({"chain": "lightning", "address": LIGHTNING_ADDRESS,
+                             "apiKey": BLINK_API_KEY}, self.config)
+        _, updated = update_address(entry["id"], {"apiKey": BLINK_API_KEY + "_new"},
+                                    self.config)
+        self.assertEqual(updated["endpoint"], "https://api.blink.sv/graphql")
+        self.assertEqual(updated["apiKey"], BLINK_API_KEY + "_new")
+
 
 class ConfigLockTests(TempFiles):
     def test_mutation_waits_for_the_config_lock(self):

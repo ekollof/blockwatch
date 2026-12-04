@@ -74,6 +74,8 @@ class ManifestTests(unittest.TestCase):
             source = handle.read()
         self.assertIn("popup.apiKeyEndpoint", source)
         self.assertIn("lightningEndpoint", source)
+        self.assertIn("editingEndpoint", source)
+        self.assertIn("lightningEditEndpoint", source)
 
     def test_notification_text_neutralizes_markup(self):
         with open(os.path.join(ROOT, "service.qml"), encoding="utf-8") as handle:
