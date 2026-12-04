@@ -824,6 +824,26 @@ class RatesTests(unittest.TestCase):
         self.assertEqual(values["XMR"], "320.25")
         self.assertNotIn("ETH", values)
 
+    def test_fetch_rates_skips_values_that_would_expand(self):
+        document = {
+            "bitcoin": {"usd": "1e999999999999999999"},
+            "monero": {"usd": "320.25"},
+        }
+        with mock.patch("blockwatch.rates.http.request_json", return_value=document):
+            values = rates.fetch_rates("usd")
+        self.assertNotIn("BTC", values)
+        self.assertEqual(values["XMR"], "320.25")
+
+    def test_clean_cache_skips_values_that_would_expand(self):
+        raw = {
+            "currency": "USD",
+            "fetchedAt": rates._now(),
+            "values": {"BTC": "1e-999999999999999999", "XMR": "320.25"},
+        }
+        cleaned = rates.clean_cache(raw)
+        self.assertNotIn("BTC", cleaned["values"])
+        self.assertEqual(cleaned["values"]["XMR"], "320.25")
+
     def test_fresh_cache_is_used_without_fetch(self):
         state = {"rates": {"currency": "USD", "fetchedAt": rates._now(),
                            "values": {"BTC": "100000"}}}

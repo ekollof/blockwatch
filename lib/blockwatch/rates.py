@@ -36,6 +36,7 @@ COIN_IDS = {
 }
 
 RATE_TTL_SECONDS = 300
+MAX_RATE_TEXT = 40
 
 
 def normalize_fiat(value):
@@ -48,6 +49,23 @@ def fiat_list():
         {"code": code, "symbol": info["symbol"], "decimals": info["decimals"]}
         for code, info in FIATS.items()
     ]
+
+
+def _render_rate(rate):
+    """Return fixed-point text, or None if it would exceed MAX_RATE_TEXT.
+
+    The length is computed from the Decimal tuple first: a short
+    scientific-notation value can expand into an enormous fixed-point string.
+    """
+    if not rate.is_finite() or rate <= 0:
+        return None
+    exponent = rate.as_tuple().exponent
+    length = max(rate.adjusted() + 1, 1)
+    if exponent < 0:
+        length += 1 - exponent
+    if length > MAX_RATE_TEXT:
+        return None
+    return format(rate, "f")
 
 
 def fetch_rates(fiat):
@@ -70,10 +88,8 @@ def fetch_rates(fiat):
             rate = Decimal(str(raw))
         except (InvalidOperation, ValueError):
             continue
-        if not rate.is_finite() or rate <= 0:
-            continue
-        rendered = format(rate, "f")
-        if len(rendered) > 40:
+        rendered = _render_rate(rate)
+        if rendered is None:
             continue
         values[symbol] = rendered
     if not values:
@@ -102,8 +118,9 @@ def clean_cache(raw):
             rate = Decimal(value)
         except (InvalidOperation, ValueError):
             continue
-        if rate.is_finite() and rate > 0:
-            cleaned[symbol] = format(rate, "f")
+        rendered = _render_rate(rate)
+        if rendered is not None:
+            cleaned[symbol] = rendered
     if not cleaned:
         return None
     return {"currency": currency, "fetchedAt": fetched, "values": cleaned}
