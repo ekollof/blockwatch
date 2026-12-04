@@ -74,8 +74,8 @@ Click the eye, choose **Watch an address**, pick the chain and paste the
 public address. A label is optional. For **BTC wallet**, paste the account
 xpub or output descriptor instead of an address; for **sats**, paste your
 `name@blink.sv` and a read-only Blink API key. **Click a row to edit its
-label, address, server, Monero mode, Blink key or xpub**; the trash button
-stops watching it.
+label, address, server, Monero mode, Blink key or xpub**; the Blink endpoint
+is shown above the key field. The trash button stops watching it.
 
 The same operations are available without the UI:
 
@@ -85,9 +85,9 @@ BW=~/.config/omarchy/plugins/io.github.ekollof.blockwatch/bin/blockwatch
 $BW add --chain btc --address bc1q... --label "Cold storage"
 $BW add --chain btcwallet --address xpub6... --label "Main wallet"
 $BW add --chain eth --address 0x... --label "Treasury"
-$BW add --chain doge --address D...   # set BLOCKWATCH_API_KEY first
+$BW add --chain doge --address D... --api-key-from-env   # set BLOCKWATCH_API_KEY first
 $BW add --chain lightning --address name@blink.sv \
-    --label "Phone sats"             # set BLOCKWATCH_API_KEY first
+    --label "Phone sats" --api-key-from-env             # set BLOCKWATCH_API_KEY first
 $BW list
 $BW update btc:bc1q... --label "Deep cold storage"
 $BW update btc:bc1q... --address bc1q... --label "Replaced device"
@@ -116,14 +116,15 @@ manager's `lookup` command is another good source. The `--view-key`,
 commands, but they are visible in `ps` and shell history. The panel passes the
 view key to its helper through `BLOCKWATCH_VIEW_KEY`, never as an argument.
 
-Environment API/RPC credentials apply when **adding** a watch. An `update` does
-not reapply a global `BLOCKWATCH_API_KEY`/`BLOCKWATCH_RPC_*` to a changed
-endpoint: pass the new provider's credential explicitly with `--api-key` /
-`--rpc-user` / `--rpc-password` (or edit the `0600` config), so a token chosen
-for one provider cannot follow an endpoint change to another. The panel rotates
-a Blink key by exporting it as `BLOCKWATCH_API_KEY` and passing
-`--api-key-from-env`, an explicit "use this new key" signal; the key itself
-never appears in argv.
+Environment RPC credentials apply when **adding** a watch. An API key is read
+from `BLOCKWATCH_API_KEY` only with `--api-key-from-env`, for both add and
+update. An `update` does not reapply a global `BLOCKWATCH_API_KEY`/`BLOCKWATCH_RPC_*`
+to a changed endpoint: pass the new provider's credential explicitly with
+`--api-key` / `--rpc-user` / `--rpc-password` (or edit the `0600` config), so a
+token chosen for one provider cannot follow an endpoint change to another.
+The panel rotates a Blink key by exporting it as `BLOCKWATCH_API_KEY` and
+passing `--api-key-from-env`, an explicit "use this new key" signal; the key
+itself never appears in argv.
 
 Custom XMR servers are remembered automatically when a watch using one is
 saved. They can also be managed directly:
@@ -231,13 +232,15 @@ Set it up once:
 
 ```bash
 read -rsp "Blink read-only key: " BLOCKWATCH_API_KEY; echo; export BLOCKWATCH_API_KEY
-$BW add --chain lightning --address name@blink.sv --label "Phone sats"
+$BW add --chain lightning --address name@blink.sv --label "Phone sats" --api-key-from-env
 ```
 
-The watch stores the key in the `0600` config and sends it only to
-`https://api.blink.sv/graphql` as `X-API-KEY`. The username in the address is
-checked against the account the key belongs to, so a key pasted for the wrong
-account is refused instead of silently watching someone else's balance.
+The watch stores the key in the `0600` config and sends it only to the
+configured Blink endpoint as `X-API-KEY`; the default is
+`https://api.blink.sv/graphql`, and the panel shows the endpoint above the key
+field. The username in the address is checked against the account the key
+belongs to, so a key pasted for the wrong account is refused instead of
+silently watching someone else's balance.
 
 Only **settled** transactions notify; a pending invoice is counted in the row
 note instead, so a payment that fails does not produce a false receipt. The
