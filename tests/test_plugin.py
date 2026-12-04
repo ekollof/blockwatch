@@ -62,6 +62,18 @@ class ManifestTests(unittest.TestCase):
         self.assertNotIn('"--rpc-password"', source)
         self.assertIn("BLOCKWATCH_VIEW_KEY", source)
         self.assertIn("BLOCKWATCH_API_KEY", source)
+        self.assertNotIn('"--address"', source)
+        self.assertIn("--address-from-env", source)
+        self.assertIn("BLOCKWATCH_ADDRESS", source)
+        self.assertNotIn('"remove", String(data.id)', source)
+        self.assertIn("--identifier-from-env", source)
+        self.assertIn("BLOCKWATCH_IDENTIFIER", source)
+
+    def test_panel_shows_the_lightning_endpoint(self):
+        with open(os.path.join(ROOT, "BarWidget.qml"), encoding="utf-8") as handle:
+            source = handle.read()
+        self.assertIn("popup.apiKeyEndpoint", source)
+        self.assertIn("lightningEndpoint", source)
 
     def test_notification_text_neutralizes_markup(self):
         with open(os.path.join(ROOT, "service.qml"), encoding="utf-8") as handle:

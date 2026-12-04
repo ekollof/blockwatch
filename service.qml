@@ -184,7 +184,7 @@ Item {
     var apiKeyFlag = apiKey !== "" ? ["--api-key-from-env"] : []
     if (kind === "add") {
       args = baseCommand.concat(["add", "--chain", String(data.chain),
-                                 "--address", String(data.address)])
+                                 "--address-from-env"])
       if (String(data.label || "").trim() !== "")
         args = args.concat(["--label", String(data.label).trim()])
       if (String(data.mode || "") !== "")
@@ -195,9 +195,9 @@ Item {
       viewKey = data.viewKey
     } else if (kind === "update") {
       args = baseCommand.concat([
-        "update", String(data.id),
+        "update", "--identifier-from-env",
         "--chain", String(data.chain),
-        "--address", String(data.address),
+        "--address-from-env",
         "--label", String(data.label || "")
       ])
       if (String(data.mode || "") !== "")
@@ -207,7 +207,7 @@ Item {
       args = args.concat(apiKeyFlag)
       viewKey = data.viewKey
     } else if (kind === "remove") {
-      args = baseCommand.concat(["remove", String(data.id)])
+      args = baseCommand.concat(["remove", "--identifier-from-env"])
     } else {
       return
     }
@@ -217,7 +217,9 @@ Item {
     actionBusy = true
     actionRun.environment = {
       "BLOCKWATCH_VIEW_KEY": String(viewKey || "").trim(),
-      "BLOCKWATCH_API_KEY": apiKey
+      "BLOCKWATCH_API_KEY": apiKey,
+      "BLOCKWATCH_ADDRESS": String(data.address || "").trim(),
+      "BLOCKWATCH_IDENTIFIER": String(data.id || "").trim()
     }
     actionRun.command = args
     actionRun.start()

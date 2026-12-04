@@ -138,6 +138,14 @@ BarWidget {
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property string barGlyph: "󰈈"
   readonly property bool verticalBar: bar ? bar.vertical : false
+  readonly property string lightningEndpoint: {
+    var list = backend.chains || []
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === "lightning")
+        return String(list[i].endpoint || "")
+    }
+    return "https://api.blink.sv/graphql"
+  }
 
   readonly property string barText: {
     if (root.unread > 0 && !root.verticalBar) return root.barGlyph + " " + root.unread
@@ -869,6 +877,19 @@ BarWidget {
           color: root.addChain === "xmr" && root.addXmrMode === "lws"
             && !(root.editing && root.editingHasViewKey && !root.editTargetChanged)
             ? Commons.Color.urgent : root.faint
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          width: parent.width
+          visible: root.addChain === "lightning"
+          text: strings.t("popup.apiKeyEndpoint") + " "
+            + (root.addEndpoint || root.lightningEndpoint)
+          color: root.addEndpoint && root.addEndpoint !== root.lightningEndpoint
+            ? root.foreground : root.faint
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
           wrapMode: Text.WordWrap

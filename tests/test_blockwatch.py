@@ -171,6 +171,15 @@ class ConfigTests(TempFiles):
         self.assertNotIn("apiKey", rendered)
         self.assertTrue(result["addresses"][0]["hasApiKey"])
 
+    def test_lightning_endpoint_is_available_to_the_panel(self):
+        endpoint = "https://blink.example.org/graphql"
+        add_address({"chain": "lightning", "address": LIGHTNING_ADDRESS,
+                     "apiKey": BLINK_API_KEY, "endpoint": endpoint}, self.config)
+        result = watch.status(self.config, self.state)
+        self.assertEqual(result["addresses"][0]["endpoint"], endpoint)
+        entry = load_config(self.config)["addresses"][0]
+        self.assertEqual(cli._public_entry(entry)["endpoint"], endpoint)
+
     def test_bitcoin_wallet_uses_the_blockbook_default(self):
         xpub = "xpub" + "A" * 107
         entry = add_address({"chain": "btcwallet", "address": xpub}, self.config)
@@ -931,6 +940,63 @@ class CliCredentialTests(TempFiles):
             self.assertEqual(code, 0)
         self.assertEqual(load_config(self.config)["addresses"][0]["apiKey"],
                          "blink_new_key")
+
+    def test_add_reads_the_address_from_the_environment(self):
+        with mock.patch.dict(os.environ, {"BLOCKWATCH_ADDRESS": SOL_ADDRESS}):
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = cli.main([
+                    "--config", self.config, "--state", self.state,
+                    "add", "--chain", "sol", "--address-from-env",
+                ])
+        self.assertEqual(code, 0)
+        self.assertEqual(load_config(self.config)["addresses"][0]["address"],
+                         SOL_ADDRESS)
+
+    def test_add_ignores_an_environment_api_key_without_the_flag(self):
+        with mock.patch.dict(os.environ, {"BLOCKWATCH_API_KEY": "sol_env_key"}):
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = cli.main([
+                    "--config", self.config, "--state", self.state,
+                    "add", "--chain", "sol", "--address", SOL_ADDRESS,
+                ])
+        self.assertEqual(code, 0)
+        self.assertNotIn("apiKey", load_config(self.config)["addresses"][0])
+
+    def test_add_reads_the_api_key_from_the_environment_on_request(self):
+        with mock.patch.dict(os.environ, {"BLOCKWATCH_API_KEY": "sol_env_key"}):
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = cli.main([
+                    "--config", self.config, "--state", self.state,
+                    "add", "--chain", "sol", "--address", SOL_ADDRESS,
+                    "--api-key-from-env",
+                ])
+        self.assertEqual(code, 0)
+        self.assertEqual(load_config(self.config)["addresses"][0]["apiKey"],
+                         "sol_env_key")
+
+    def test_update_and_remove_read_ids_from_the_environment(self):
+        add_address({"chain": "sol", "address": SOL_ADDRESS}, self.config)
+        entry = load_config(self.config)["addresses"][0]
+        with mock.patch.dict(os.environ, {
+            "BLOCKWATCH_IDENTIFIER": entry["id"],
+            "BLOCKWATCH_ADDRESS": SOL_ADDRESS,
+        }):
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = cli.main([
+                    "--config", self.config, "--state", self.state,
+                    "update", "--identifier-from-env", "--address-from-env",
+                    "--label", "Renamed",
+                ])
+            self.assertEqual(code, 0)
+            self.assertEqual(load_config(self.config)["addresses"][0]["label"],
+                             "Renamed")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = cli.main([
+                    "--config", self.config, "--state", self.state,
+                    "remove", "--identifier-from-env",
+                ])
+        self.assertEqual(code, 0)
+        self.assertEqual(load_config(self.config)["addresses"], [])
 
 
 class ServerStatusTests(TempFiles):

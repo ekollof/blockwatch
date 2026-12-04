@@ -40,7 +40,9 @@ def _parser():
 
     add = commands.add_parser("add", help="watch another address")
     add.add_argument("--chain", required=True, choices=sorted(CHAINS))
-    add.add_argument("--address", required=True)
+    add.add_argument("--address", default="")
+    add.add_argument("--address-from-env", action="store_true",
+                     help="read the address from BLOCKWATCH_ADDRESS (never argv)")
     add.add_argument("--label", default="")
     add.add_argument("--view-key", default="", help="Monero private view key (LWS mode)")
     add.add_argument("--mode", choices=("lws", "wallet-rpc"), default=None,
@@ -53,9 +55,14 @@ def _parser():
     add.add_argument("--rpc-password", default="", help="monero-wallet-rpc basic auth password")
 
     update = commands.add_parser("update", help="change an existing watch")
-    update.add_argument("identifier", help="address id or the address itself")
+    update.add_argument("identifier", nargs="?", default=None,
+                        help="address id or the address itself")
+    update.add_argument("--identifier-from-env", action="store_true",
+                        help="read the watch id from BLOCKWATCH_IDENTIFIER (never argv)")
     update.add_argument("--chain", choices=sorted(CHAINS), default=None)
     update.add_argument("--address", default=None)
+    update.add_argument("--address-from-env", action="store_true",
+                        help="read the address from BLOCKWATCH_ADDRESS (never argv)")
     update.add_argument("--label", default=None,
                         help="new label; pass an empty string to clear it")
     update.add_argument("--view-key", default=None,
@@ -69,7 +76,10 @@ def _parser():
     update.add_argument("--rpc-password", default=None)
 
     remove = commands.add_parser("remove", help="stop watching an address")
-    remove.add_argument("identifier", help="address id or the address itself")
+    remove.add_argument("identifier", nargs="?", default=None,
+                        help="address id or the address itself")
+    remove.add_argument("--identifier-from-env", action="store_true",
+                        help="read the watch id from BLOCKWATCH_IDENTIFIER (never argv)")
 
     commands.add_parser("servers", help="list light wallet servers and custom endpoints")
     server = commands.add_parser("server", help="manage custom XMR servers")
@@ -93,11 +103,18 @@ def _public_entry(entry):
     }
     if entry.get("mode"):
         out["mode"] = entry["mode"]
-    if entry.get("chain") == "xmr":
+    if entry.get("chain") in ("xmr", "lightning"):
         out["endpoint"] = entry.get("endpoint") or ""
+    if entry.get("chain") == "xmr":
         out["hasViewKey"] = bool(entry.get("viewKey"))
     out["hasApiKey"] = bool(entry.get("apiKey"))
     return out
+
+
+def _from_env_or_arg(value, flag, env_name):
+    if value:
+        return value
+    return os.environ.get(env_name, "") if flag else value
 
 
 def _run(args):
@@ -131,13 +148,18 @@ def _run(args):
             server = remove_server(args.identifier, config_path)
             return {"ok": True, "removed": server}
     if args.command == "add":
+        address = _from_env_or_arg(args.address, args.address_from_env,
+                                   "BLOCKWATCH_ADDRESS")
+        if not address:
+            raise BlockwatchError("an address is required")
         view_key = args.view_key or os.environ.get("BLOCKWATCH_VIEW_KEY", "")
-        api_key = args.api_key or os.environ.get("BLOCKWATCH_API_KEY", "")
+        api_key = args.api_key or (
+            os.environ.get("BLOCKWATCH_API_KEY", "") if args.api_key_from_env else "")
         rpc_user = args.rpc_user or os.environ.get("BLOCKWATCH_RPC_USER", "")
         rpc_pass = args.rpc_password or os.environ.get("BLOCKWATCH_RPC_PASSWORD", "")
         raw = {
             "chain": args.chain,
-            "address": args.address,
+            "address": address,
             "label": args.label,
             "viewKey": view_key,
             "mode": args.mode,
@@ -150,6 +172,15 @@ def _run(args):
         entry = add_address(raw, config_path)
         return {"ok": True, "entry": _public_entry(entry)}
     if args.command == "update":
+        identifier = _from_env_or_arg(args.identifier, args.identifier_from_env,
+                                      "BLOCKWATCH_IDENTIFIER")
+        if not identifier:
+            raise BlockwatchError("an identifier is required")
+        address = args.address
+        if address is None and args.address_from_env:
+            address = _from_env_or_arg(None, True, "BLOCKWATCH_ADDRESS")
+            if not address:
+                raise BlockwatchError("an address is required")
         view_key = args.view_key or os.environ.get("BLOCKWATCH_VIEW_KEY") or None
         # Provider credentials are endpoint-bound. Do not reapply a global
         # environment token to a different endpoint on an update; require an
@@ -163,7 +194,7 @@ def _run(args):
         rpc_pass = args.rpc_password
         raw = {
             "chain": args.chain,
-            "address": args.address,
+            "address": address,
             "label": args.label,
             "viewKey": view_key,
             "mode": args.mode,
@@ -173,11 +204,15 @@ def _run(args):
             "authPass": rpc_pass,
         }
         raw = {key: value for key, value in raw.items() if value is not None}
-        previous, entry = update_address(args.identifier, raw, config_path)
+        previous, entry = update_address(identifier, raw, config_path)
         return {"ok": True, "previous": _public_entry(previous),
                 "entry": _public_entry(entry)}
     if args.command == "remove":
-        entry = remove_address(args.identifier, config_path)
+        identifier = _from_env_or_arg(args.identifier, args.identifier_from_env,
+                                      "BLOCKWATCH_IDENTIFIER")
+        if not identifier:
+            raise BlockwatchError("an identifier is required")
+        entry = remove_address(identifier, config_path)
         return {"ok": True, "removed": _public_entry(entry)}
     raise BlockwatchError("unknown command")
 
