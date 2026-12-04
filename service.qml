@@ -28,6 +28,7 @@ Item {
   property var chartCache: ({})
   property var chartRequest: null
   property var pendingChart: null
+  property double chartRetryAt: 0
   property string checkedAt: ""
   property string warning: ""
   property string lastError: ""
@@ -78,6 +79,8 @@ Item {
   }
   readonly property bool notifyEnabled: root.settings !== null
     && setting("notify", true) === true
+  readonly property bool chartEnabled: root.settings !== null
+    && setting("showChart", true) === true
   readonly property string fiatCurrency: {
     var value = String(setting("fiatCurrency", "USD")).toUpperCase()
     var list = root.fiatCurrencies || []
@@ -141,10 +144,12 @@ Item {
   }
 
   function loadChart(coin, range) {
+    if (!root.chartEnabled) return
     coin = String(coin || "").toUpperCase()
     range = String(range || "1D").toUpperCase()
     if (root.chartCoins.indexOf(coin) < 0) return
     if (["1D", "1W", "1M", "1Y"].indexOf(range) < 0) range = "1D"
+    if (Date.now() < root.chartRetryAt) return
     var request = root.chartRequest
     if (chartRun.running) {
       if (request && request.coin === coin && request.range === range
@@ -157,6 +162,7 @@ Item {
       root.chart = cached.data
       root.chartError = ""
       root.chartLoading = false
+      root.chartRetryAt = 0
       return
     }
     root.chartRequest = { coin: coin, range: range, fiat: root.fiatCurrency }
@@ -181,23 +187,37 @@ Item {
     if (!document || document.ok !== true) return null
     if (typeof document.coin !== "string" || typeof document.range !== "string") return null
     if (typeof document.currency !== "string" || typeof document.symbol !== "string") return null
+    document.coin = document.coin.toUpperCase()
+    document.range = document.range.toUpperCase()
+    document.currency = document.currency.toUpperCase()
+    if (["BTC", "LTC", "DOGE", "ETH", "SOL", "XMR"].indexOf(document.coin) < 0) return null
+    if (["1D", "1W", "1M", "1Y"].indexOf(document.range) < 0) return null
+    if (!/^[A-Z]{3}$/.test(document.currency)) return null
+    var name = ModelPlain.plain(String(document.name || "")).slice(0, 40)
+    var symbol = ModelPlain.plain(String(document.symbol || "")).slice(0, 8)
+    if (!name || !symbol) return null
+    document.name = name
+    document.symbol = symbol
     if (!Array.isArray(document.points) || document.points.length < 2
         || document.points.length > 500) return null
     var points = []
     for (var i = 0; i < document.points.length; i++) {
-      var price = Number(document.points[i])
-      if (!isFinite(price) || price <= 0) return null
+      var price = document.points[i]
+      if (typeof price !== "number" || !isFinite(price) || price <= 0) return null
       points.push(price)
     }
     document.points = points
-    var last = Number(document.last)
-    var change = Number(document.change)
-    var percent = Number(document.changePercent)
+    if (typeof document.last !== "number" || typeof document.change !== "number"
+        || typeof document.changePercent !== "number") return null
+    var last = document.last
+    var change = document.change
+    var percent = document.changePercent
     if (!isFinite(last) || !isFinite(change) || !isFinite(percent)) return null
     document.last = last
     document.change = change
     document.changePercent = percent
-    document.decimals = Math.max(0, Math.min(8, Math.round(Number(document.decimals) || 2)))
+    if (typeof document.decimals !== "number" || !isFinite(document.decimals)) return null
+    document.decimals = Math.max(0, Math.min(8, Math.round(document.decimals)))
     return document
   }
 
@@ -229,10 +249,12 @@ Item {
       if (document.currency === root.fiatCurrency) {
         root.chart = document
         root.chartError = ""
+        root.chartRetryAt = 0
         root.rememberChart(root.chartKey(document.coin, document.range), document)
       }
     } else {
       root.chartError = root.chartFailure(result)
+      root.chartRetryAt = Date.now() + 60000
     }
     var pending = root.pendingChart
     root.pendingChart = null

@@ -34,7 +34,8 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse(widget["allowMultiple"])
         self.assertEqual(widget["defaultSection"], "right")
         keys = {item["key"] for item in widget["schema"]}
-        self.assertEqual(keys, {"refreshIntervalSec", "notify", "fiatCurrency"})
+        self.assertEqual(keys, {"refreshIntervalSec", "notify", "fiatCurrency",
+                                "showChart"})
         for item in widget["schema"]:
             if item["type"] == "integer":
                 self.assertLessEqual(item["min"], item["defaultValue"])

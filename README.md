@@ -30,8 +30,8 @@ transaction.
   in a panel.
 - Converts balances to USD, EUR, GBP, JPY, CAD, AUD, CHF, CNY or INR with
   cached CoinGecko rates; a rate outage never stops address monitoring.
-- Draws a price chart for the watched coins (1D, 1W, 1M, 1Y), with the
-  range change and a five-minute cache so it does not hammer CoinGecko.
+- Draws an optional price chart for the watched coins (1D, 1W, 1M, 1Y), with
+  the range change and a five-minute cache so it does not hammer CoinGecko.
 - Edits a live watch in place: click its row to change the label, address,
   Monero server or view key without deleting and re-adding it.
 - Remembers custom XMR light-wallet servers in a dropdown beside the built-in
@@ -167,7 +167,10 @@ the card; a `sats` Lightning or Blink watch uses the BTC series.
 - CoinGecko's public API only serves the past 365 days, so 1Y is the longest
   window. An ALL range would need a Pro key or a second history provider.
 - **Privacy:** the request contains only a CoinGecko coin id, the range and the
-  fiat code. No address, label, key or balance is sent.
+  fiat code. No address, label, key or balance is sent. The balance-rate
+  request is fixed to every supported coin, so it does not reveal the watch
+  list; the chart request names the selected coin, so CoinGecko can see which
+  asset you charted. Turn `showChart` off to skip the chart and its request.
 
 `blockwatch --fiat EUR chart --coin BTC --range 1W` returns the same data as
 one JSON document, for scripts and diagnostics.
@@ -448,6 +451,7 @@ Widget settings live in the normal Omarchy entry (`omarchy bar set`):
 | `refreshIntervalSec` | 120 | 30–3600 |
 | `notify` | `true` | boolean |
 | `fiatCurrency` | `USD` | USD, EUR, GBP, JPY, CAD, AUD, CHF, CNY, INR |
+| `showChart` | `true` | boolean; turn off to skip chart requests entirely |
 
 The panel’s currency dropdown changes `fiatCurrency` and refreshes immediately.
 `blockwatch --fiat EUR poll` and `--fiat EUR status` do the same from a script.
@@ -482,7 +486,9 @@ and native balances continue to update if CoinGecko is unavailable.
   provider or server shown for each watched address.
 - The fiat-rate and chart requests go to CoinGecko and contain only fixed coin
   ids, the range and the selected currency code; no addresses, labels, keys or
-  balances.
+  balances. The rate request covers every supported coin; the optional chart
+  request names the coin you selected, so CoinGecko can see which asset you
+  charted. `showChart = false` removes that request.
 - Transparent chains are queried by address at the provider listed above.
   That reveals which addresses you care about to that provider. Use your own
   endpoint if that matters to you.

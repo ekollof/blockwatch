@@ -966,6 +966,13 @@ class ChartTests(unittest.TestCase):
             with self.assertRaises(BlockwatchError):
                 market.fetch_chart("BTC", "USD", value)
 
+    def test_overflowing_change_is_refused(self):
+        response = {"prices": [[1, 1e-300], [2, 1e300]]}
+        with mock.patch("blockwatch.market.http.request_json",
+                        return_value=response):
+            with self.assertRaises(BlockwatchError):
+                market.fetch_chart("BTC", "USD", "1D")
+
     def test_cli_chart_prints_one_document(self):
         with mock.patch("blockwatch.market.http.request_json",
                         return_value=CHART_RESPONSE):

@@ -139,6 +139,9 @@ BarWidget {
   onChartCoinsChanged: {
     if (root.panelOpen) Qt.callLater(root.syncChart)
   }
+  onChartEnabledChanged: {
+    if (root.panelOpen) Qt.callLater(root.syncChart)
+  }
   onChartCoinChanged: {
     if (chartCoinPicker.value !== root.chartCoin)
       chartCoinPicker.value = root.chartCoin
@@ -156,6 +159,8 @@ BarWidget {
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   readonly property var chartCoins: backend ? (backend.chartCoins || []) : []
+  readonly property bool chartEnabled: root.settings !== null
+    && root.setting("showChart", true) === true
   readonly property var chartView: {
     var key = root.fiatCurrency + "|" + root.chartCoin + "|" + root.chartRange
     var entry = backend && backend.chartCache ? backend.chartCache[key] : null
@@ -185,7 +190,7 @@ BarWidget {
     if (!root.chartView) {
       return backend && backend.chartLoading ? strings.t("popup.chartLoading") : ""
     }
-    var symbol = String(root.chartView.symbol || "")
+    var symbol = Model.plain(String(root.chartView.symbol || ""))
     var gap = /[A-Za-z]/.test(symbol) ? " " : ""
     return symbol + gap + root.groupedFiat(Number(root.chartView.last),
                                             root.chartPrecision(root.chartView.last))
@@ -194,7 +199,7 @@ BarWidget {
     if (!root.chartView) return ""
     var change = Number(root.chartView.change)
     var percent = Number(root.chartView.changePercent)
-    var symbol = String(root.chartView.symbol || "")
+    var symbol = Model.plain(String(root.chartView.symbol || ""))
     var gap = /[A-Za-z]/.test(symbol) ? " " : ""
     var sign = change > 0 ? "+" : change < 0 ? "-" : ""
     var percentSign = percent > 0 ? "+" : percent < 0 ? "-" : ""
@@ -376,6 +381,7 @@ BarWidget {
   }
 
   function syncChart() {
+    if (!root.chartEnabled) return
     var coins = root.chartCoins
     if (!coins || coins.length === 0) {
       root.chartCoin = ""
@@ -626,7 +632,7 @@ BarWidget {
     repeat: true
     onTriggered: {
       root.nowTick = Date.now()
-      if (root.chartCoins.length > 0)
+      if (root.chartEnabled && root.chartCoins.length > 0)
         backend.loadChart(root.chartCoin, root.chartRange)
     }
   }
@@ -752,7 +758,8 @@ BarWidget {
         id: chartCard
         width: parent.width
         height: chartBody.implicitHeight + Style.space(16)
-        visible: backend.ready && root.chartCoins.length > 0 && root.chartCoin !== ""
+        visible: root.chartEnabled && backend.ready && root.chartCoins.length > 0
+          && root.chartCoin !== ""
         color: Style.normalFillFor(root.foreground, Commons.Color.accent)
         borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
         radius: Style.cornerRadius
@@ -791,8 +798,9 @@ BarWidget {
               textFormat: Text.PlainText
               width: Math.max(0, parent.width - (chartCoinPicker.visible
                 ? chartCoinPicker.width + Style.space(6) : 0))
-              text: root.chartView ? String(root.chartView.name || root.chartCoin)
-                                   : String(root.chartCoin)
+              text: Model.plain(root.chartView
+                ? String(root.chartView.name || root.chartCoin)
+                : String(root.chartCoin))
               color: root.foreground
               font.family: root.fontFamily
               font.pixelSize: Style.font.bodySmall

@@ -44,7 +44,7 @@ def _price(value):
         raise BlockwatchError("chart price is not a number")
     try:
         price = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise BlockwatchError("chart price is not a number") from None
     if not math.isfinite(price) or price <= 0:
         raise BlockwatchError("chart price is out of range")
@@ -99,11 +99,13 @@ def fetch_chart(coin, fiat, range_code):
     last = points[-1]
     change = last - first
     percent = (change / first * 100.0) if first else 0.0
+    if not math.isfinite(change) or not math.isfinite(percent):
+        raise BlockwatchError("chart change is out of range")
     info = FIATS[currency]
     return {
         "ok": True,
         "coin": coin,
-        "name": COIN_NAMES[coin],
+        "name": COIN_NAMES.get(coin, coin),
         "currency": currency,
         "symbol": info["symbol"],
         "decimals": info["decimals"],

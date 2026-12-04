@@ -24,7 +24,8 @@
     "defaults": {
       "refreshIntervalSec": 120,
       "notify": true,
-      "fiatCurrency": "USD"
+      "fiatCurrency": "USD",
+      "showChart": true
     },
     "schema": [
       {
@@ -47,6 +48,12 @@
         "type": "string",
         "label": "Fiat currency for balance estimates",
         "defaultValue": "USD"
+      },
+      {
+        "key": "showChart",
+        "type": "boolean",
+        "label": "Show price chart",
+        "defaultValue": true
       }
     ]
   }
