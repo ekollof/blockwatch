@@ -2,6 +2,8 @@
 
 One function, used by every provider:
   - https only (http is allowed for loopback wallet RPC endpoints)
+  - no environment proxies: requests go direct so a local RPC credential is
+    never forwarded to a third-party proxy
   - no credentials in the URL, no cross-host redirects
   - connect/read timeout, response byte cap
   - one retry for 429, honouring Retry-After within a small cap
@@ -66,7 +68,27 @@ class _RedirectGuard(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_OPENER = urllib.request.build_opener(_RedirectGuard())
+class _NoEnvironmentProxy(urllib.request.ProxyHandler):
+    """Never route a helper request through an environment proxy.
+
+    `ProxyHandler` installs one `http_open`/`https_open` hook per configured
+    proxy, so an empty mapping keeps nothing out: with `HTTP_PROXY` set and
+    no `no_proxy`, a loopback wallet-RPC request would inherit the
+    environment proxy and a local Basic credential would ride along to that
+    third party. An explicit per-request proxy mapping registered at
+    construction keeps this handler (and only its no-op `proxy_open`) in the
+    opener: the environment is never consulted for these requests, and this
+    helper never opts into an explicit proxy, so nothing legitimate changes.
+    """
+
+    def __init__(self):
+        super().__init__({"__blockwatch_no_environment_proxy__": "none://"})
+
+    def proxy_open(self, request, proxy, type):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_RedirectGuard(), _NoEnvironmentProxy())
 
 
 def _error_text(body, status):
@@ -126,6 +148,10 @@ def _retry_delay(value):
 def request_json(url, method="GET", payload=None, headers=None, timeout=DEFAULT_TIMEOUT,
                  max_bytes=DEFAULT_MAX_BYTES, auth=None, retry_429=True):
     """Fetch one JSON document. Returns the decoded value; raises BlockwatchError."""
+    # Requests always go through the module opener, which is built with an
+    # empty ProxyHandler, so an environment proxy is never inherited. A
+    # loopback wallet-RPC Basic credential can therefore not be forwarded to
+    # a third-party proxy.
     url = checked_url(url)
     request_headers = {
         "Accept": "application/json",

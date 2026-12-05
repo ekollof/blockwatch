@@ -99,10 +99,13 @@ $BW remove btc:bc1q...
 $BW poll | jq .
 ```
 
-An update keeps a stored Monero view key unless you pass a new `--view-key`,
-so changing only the label or server does not make you paste the key again.
-Changing the address or chain drops the old key and asks for the one that
-belongs to the new target.
+An update keeps a stored Monero view key when the server stays the same, so
+changing only the label does not make you paste the key again. Changing the
+server, address or chain asks for the key that belongs to the new target: a
+view key is never moved to an endpoint it was not entered for. The panel shows
+"the server changed" and blocks the save until the key is re-entered. The CLI
+uses the same rule; pass the key again when the endpoint changes, or edit the
+`0600` config directly.
 
 For scripts and the panel, secrets are better passed through the environment
 than through argv, where `ps` and shell history can see them:
@@ -144,9 +147,12 @@ $BW server remove https://lws.example.org
 The helper stores its watch list in `~/.config/blockwatch/config.json`
 (`$XDG_CONFIG_HOME/blockwatch/config.json`) and its state in
 `~/.local/state/blockwatch/state.json`
-(`$XDG_STATE_HOME/blockwatch/state.json`). Both are created with mode `0600`,
-and the directories with `0700`, because a Monero view key or Blink API key is
-a secret.
+(`$XDG_STATE_HOME/blockwatch/state.json`). Both files are created with mode
+`0600`, which is also re-applied when an existing file is read. Directories
+the helper creates get mode `0700`; existing directories are never
+re-chmodded, so a custom `--config`/`--state` path inside a shared directory
+does not lose access for unrelated processes. Both hold secrets, because a
+Monero view key or Blink API key is stored there.
 
 ## Price charts
 
@@ -500,9 +506,12 @@ and native balances continue to update if CoinGecko is unavailable.
   history, and the default public instances are third parties. Blockwatch
   refuses xprv, WIF and seed material before it reaches the config or an
   indexer.
-- A Monero view key is sent only to the configured light wallet server (or
-  stays local with `wallet-rpc`). Treat a third-party LWS as you would any
-  other service that can see your incoming history.
+- A Monero view key is sent only to the light wallet server shown for that
+  watch (or stays local with `wallet-rpc`), and never to a different server.
+  The panel requires the key again when the server changes; the CLI drops the
+  stored key on an endpoint change until a new one is given. Treat a
+  third-party LWS as you would any other service that can see your incoming
+  history.
 - A Blink API key is sent only to the configured Blink endpoint and stored in
   the `0600` config. The default is `https://api.blink.sv/graphql`, and the
   panel shows the endpoint above the key field. A key with the `Read` scope can see
@@ -514,7 +523,9 @@ and native balances continue to update if CoinGecko is unavailable.
   not put credentials or tokens in those URLs; `wallet-rpc` has separate
   `authUser`/`authPass` fields for Basic auth.
 - HTTPS only; loopback HTTP is allowed only for `monero-wallet-rpc`. Redirects
-  cannot change host or scheme.
+  cannot change host or scheme. Environment proxies are never inherited: a
+  request that carries a loopback wallet-RPC credential goes direct, so the
+  credential cannot be forwarded to a proxy.
 - Every request has a timeout and a response-size cap; every list and string
   is bounded before display or storage.
 - Stopping or editing a watch cancels any in-flight poll before the config

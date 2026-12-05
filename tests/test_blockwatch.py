@@ -14,13 +14,14 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
 
-from blockwatch import http, market, providers, rates, watch  # noqa: E402
-from blockwatch import cli  # noqa: E402
+from blockwatch import http, market, providers, rates, watch
+from blockwatch import cli
 from blockwatch.config import (add_address, add_server, load_config,  # noqa: E402
                                remove_address, remove_server, save_config,
                                server_list, update_address, config_lock)
@@ -159,6 +160,15 @@ class ConfigTests(TempFiles):
         os.chmod(self.config, 0o644)
         load_config(self.config)
         self.assertEqual(stat.S_IMODE(os.stat(self.config).st_mode), 0o600)
+
+    def test_loading_leaves_an_existing_parent_directory_alone(self):
+        shared = os.path.join(self.directory.name, "shared")
+        os.makedirs(shared, mode=0o755)
+        path = os.path.join(shared, "config.json")
+        add_address({"chain": "btc", "address": BTC_ADDRESS}, path)
+        self.assertEqual(stat.S_IMODE(os.stat(shared).st_mode) & 0o077, 0o055)
+        load_config(path)
+        self.assertEqual(stat.S_IMODE(os.stat(shared).st_mode) & 0o077, 0o055)
 
     def test_status_never_returns_the_view_key(self):
         add_address({"chain": "xmr", "address": XMR_ADDRESS,
@@ -535,6 +545,22 @@ class UrlTests(unittest.TestCase):
         with self.assertRaises(BlockwatchError):
             http.checked_url("https://user:pass@example.com")
 
+    def test_helper_ignores_the_environment_proxy(self):
+        os.environ["HTTP_PROXY"] = "http://proxy.example:31337"
+        os.environ["HTTPS_PROXY"] = "http://proxy.example:31337"
+        try:
+            names = {type(handler).__name__ for handler in http._OPENER.handlers}
+            self.assertNotIn("ProxyHandler", names)
+            request = urllib.request.Request("http://127.0.0.1:18083/json_rpc",
+                                             data=b"{}", method="POST")
+            for handlers in http._OPENER.handle_open.values():
+                kinds = {type(opener).__name__ for opener in handlers}
+                self.assertNotIn("ProxyHandler", kinds)
+            self.assertFalse(request.has_proxy())
+        finally:
+            del os.environ["HTTP_PROXY"]
+            del os.environ["HTTPS_PROXY"]
+
 
 class PollTests(TempFiles):
     def setUp(self):
@@ -751,10 +777,25 @@ class UpdateTests(TempFiles):
         self.assertNotIn("viewKey", updated)
         self.assertNotIn("mode", updated)
 
+    def test_monero_server_change_withholds_the_saved_view_key(self):
+        entry = add_address({"chain": "xmr", "address": XMR_ADDRESS,
+                             "viewKey": XMR_VIEW_KEY,
+                             "endpoint": "https://lws.example.org"}, self.config)
+        with self.assertRaises(ValidationError):
+            update_address(entry["id"],
+                           {"endpoint": "https://lws.example.net"},
+                           self.config)
+        _, updated = update_address(entry["id"], {
+            "endpoint": "https://lws.example.net", "viewKey": XMR_VIEW_KEY,
+        }, self.config)
+        self.assertEqual(updated["viewKey"], XMR_VIEW_KEY)
+        self.assertEqual(updated["endpoint"], "https://lws.example.net")
+
     def test_endpoint_update_is_remembered(self):
         entry = self.add_xmr()
-        _, updated = update_address(entry["id"], {"endpoint": "https://lws.example.org"},
-                                    self.config)
+        _, updated = update_address(entry["id"], {
+            "endpoint": "https://lws.example.org", "viewKey": XMR_VIEW_KEY,
+        }, self.config)
         self.assertEqual(updated["endpoint"], "https://lws.example.org")
         self.assertTrue(any(server["endpoint"] == "https://lws.example.org"
                             for server in server_list(load_config(self.config))))

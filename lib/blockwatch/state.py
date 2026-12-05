@@ -28,16 +28,39 @@ def empty_state():
 
 
 def _tighten(path, mode):
+    """Chmod a helper-owned file, never following a symlink."""
     try:
         info = os.lstat(path)
     except OSError:
         return
-    if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+    if not stat.S_ISREG(info.st_mode):
         return
     try:
         os.chmod(path, mode)
     except OSError:
         pass
+
+
+def _ensure_private_dir(directory, what):
+    """Create a helper-owned directory as 0700 without touching an existing one.
+
+    The helper owns the directories it creates, but a `--config`/`--state`
+    path can point anywhere, including a directory shared with unrelated
+    processes. Creating it when missing is fine; chmodding an existing
+    directory would revoke access for those processes.
+    """
+    if not directory or directory == ".":
+        return
+    existed = os.path.isdir(directory)
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+    except OSError as error:
+        raise BlockwatchError(f"cannot create {what} directory: {error.strerror or error}") from None
+    if not existed:
+        try:
+            os.chmod(directory, 0o700)
+        except OSError:
+            pass
 
 
 def _clean_entry(raw):
@@ -119,9 +142,8 @@ def load_state(path=None):
     path = path or default_state_path()
     if not os.path.exists(path):
         return empty_state(), None
-    directory = os.path.dirname(path)
-    if directory:
-        _tighten(directory, 0o700)
+    # The file's own 0600 mode protects the cached balances. The parent
+    # directory is left alone: it may be shared with unrelated processes.
     _tighten(path, 0o600)
     try:
         if not stat.S_ISREG(os.stat(path).st_mode):
@@ -159,8 +181,7 @@ def load_state(path=None):
 def save_state(state, path=None):
     path = path or default_state_path()
     directory = os.path.dirname(path) or "."
-    os.makedirs(directory, mode=0o700, exist_ok=True)
-    _tighten(directory, 0o700)
+    _ensure_private_dir(directory, "state")
     document = {
         "version": STATE_VERSION,
         "checkedAt": state.get("checkedAt"),

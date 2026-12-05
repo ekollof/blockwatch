@@ -572,6 +572,12 @@ BarWidget {
       root.addError = strings.t("popup.viewKeyMissing")
       return
     }
+    var xmrServerChanged = root.editing && root.editingChain === "xmr"
+      && String(root.addEndpoint || "").trim() !== String(root.editingEndpoint || "").trim()
+    if (xmrServerChanged && mode === "lws") {
+      root.addError = strings.t("popup.viewKeyReselect")
+      return
+    }
     var keepsApiKey = root.editing && root.editingHasApiKey && !root.editTargetChanged
     if (root.addChain === "lightning" && !keepsApiKey
         && String(root.addApiKey || "").trim() === "") {
@@ -1177,10 +1183,25 @@ BarWidget {
           text: root.addXmrMode === "wallet-rpc"
             ? strings.t("popup.rpcHint")
             : (root.editing && root.editingHasViewKey && !root.editTargetChanged
+               && String(root.addEndpoint || "").trim() === String(root.editingEndpoint || "").trim()
                ? strings.t("popup.viewKeyKeep") : strings.t("popup.viewKeyHint"))
           color: root.addChain === "xmr" && root.addXmrMode === "lws"
-            && !(root.editing && root.editingHasViewKey && !root.editTargetChanged)
+            && !(root.editing && root.editingHasViewKey && !root.editTargetChanged
+                 && String(root.addEndpoint || "").trim() === String(root.editingEndpoint || "").trim())
             ? Commons.Color.urgent : root.faint
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          width: parent.width
+          visible: root.addChain === "xmr" && root.editing
+            && String(root.addEndpoint || "").trim() !== String(root.editingEndpoint || "").trim()
+            && root.addXmrMode === "lws"
+          text: strings.t("popup.viewKeyReselect")
+          color: Commons.Color.urgent
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
           wrapMode: Text.WordWrap

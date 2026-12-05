@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.ekollof.blockwatch",
   "name": "Blockwatch",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "author": "Emiel Kollof <emiel@kollof.nl>",
   "license": "MIT",
   "description": "Read-only watch of crypto addresses, Bitcoin wallets by xpub and a Blink Lightning wallet, with price charts and notifications for new activity.",
