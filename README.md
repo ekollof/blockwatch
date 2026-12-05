@@ -11,7 +11,7 @@ not a wallet: it holds no spend key, cannot sign, and never sends a
 transaction.
 
 <p align="center">
-  <img src="preview.png" width="420" alt="Blockwatch panel with four fictional watches and USD estimates">
+  <img src="preview.png" width="420" alt="Blockwatch panel with four fictional watches, a positive BTC price chart and EUR estimates">
 </p>
 <p align="center"><sub>Fictional demo data, captured with <code>demo/run</code>; fiat estimates use a fixed fixture rate.</sub></p>
 

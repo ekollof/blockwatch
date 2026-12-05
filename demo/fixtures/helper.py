@@ -14,6 +14,22 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MARKER = "/tmp/blockwatch-demo-served"
 
+FIAT_SYMBOLS = {
+    "USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "CAD": "CA$",
+    "AUD": "A$", "CHF": "CHF", "CNY": "CN¥", "INR": "₹",
+}
+
+
+def fiat_from_args(args):
+    currency = "USD"
+    if "--fiat" in args:
+        index = args.index("--fiat")
+        if index + 1 < len(args):
+            currency = str(args[index + 1]).upper()
+    symbol = FIAT_SYMBOLS.get(currency, currency)
+    decimals = 0 if currency == "JPY" else 2
+    return currency, symbol, decimals
+
 
 def main():
     args = sys.argv[1:]
@@ -29,6 +45,7 @@ def main():
 
     report = json.loads((HERE / "demo-report.json").read_text(encoding="utf-8"))
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    currency, symbol, decimals = fiat_from_args(args)
     if command == "chart":
         chart = report.get("chart")
         if not isinstance(chart, dict):
@@ -37,16 +54,9 @@ def main():
         chart["fetchedAt"] = now
         # The demo report is fictional; match the panel's fiat so the card
         # renders whichever currency the bar entry is set to.
-        currency = "USD"
-        if "--fiat" in args:
-            index = args.index("--fiat")
-            if index + 1 < len(args):
-                currency = str(args[index + 1]).upper()
         chart["currency"] = currency
-        chart["symbol"] = {"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥",
-                           "CAD": "CA$", "AUD": "A$", "CHF": "CHF",
-                           "CNY": "CN¥", "INR": "₹"}.get(currency, currency)
-        chart["decimals"] = 0 if currency == "JPY" else 2
+        chart["symbol"] = symbol
+        chart["decimals"] = decimals
         print(json.dumps(chart, ensure_ascii=False, separators=(",", ":")))
         return 0
 
@@ -55,6 +65,14 @@ def main():
     report["errors"] = []
     for row in report.get("addresses", []):
         row["newEvents"] = []
+        row["fiatCurrency"] = currency
+        row["fiatSymbol"] = symbol
+        row["fiatDecimals"] = decimals
+    rates = report.get("rates")
+    if isinstance(rates, dict):
+        rates["currency"] = currency
+        rates["symbol"] = symbol
+        rates["decimals"] = decimals
     try:
         Path(MARKER).write_text(command + "\n", encoding="utf-8")
     except OSError:
