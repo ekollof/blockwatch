@@ -469,8 +469,18 @@ class Supervisor:
         self.pidfd = os.pidfd_open(self.pid)
         self.streams = {r_out: Stream(r_out, self.opts["keep_bytes"]), r_err: Stream(r_err, self.opts["keep_bytes"])}
         self.out, self.err = self.streams[r_out], self.streams[r_err]
+        leader_start = start_time(self.pid) or 0
+        if leader_start <= 0:
+            # Do not release a child whose start-time identity cannot be
+            # verified. Closing the gate makes it exit before exec, so a
+            # supervisor exit can never leave an unidentifiable process
+            # running a plugin action.
+            self.state, self.reason = "ending", "spawn-failed"
+            self.spawn_error = "leader start time unavailable"
+            self.release(False)
+            return
         emit({"ev": "leader", "pid": self.pid, "pgid": self.pid,
-              "start": start_time(self.pid) or 0, "runId": self.run_id,
+              "start": leader_start, "runId": self.run_id,
               "atMs": self.now_ms()})
 
     def release(self, run):

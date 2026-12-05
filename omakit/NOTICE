@@ -20,3 +20,10 @@ Local modification 2026-12-04 (marketplace review, HANCORE-linux):
   rejects a reaper started after the original leader had gone. The reaper
   prints a JSON result and the panel reports its actual outcome. The hashes
   above describe the upstream 0.2.1 bodies.
+
+Local modification 2026-12-05 (marketplace review, HANCORE-linux):
+  The supervisor now refuses to announce or release a gated child when it
+  cannot read the leader's /proc start time. Run.qml refuses such a leader
+  as well and closes the supervisor's stdin, so the gate closes and the child
+  exits before exec; a supervisor exit cannot leave an unidentifiable child
+  running a plugin action.

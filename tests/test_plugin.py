@@ -81,9 +81,12 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('"--run-id"', source)
         self.assertNotIn('"/usr/bin/kill"', source)
         self.assertIn('"--leader-start"', source)
+        self.assertIn("if (_leaderStart === 0 || _leaderId === \"\")", source)
         with open(os.path.join(ROOT, "omakit", "run-supervisor.py"),
                   encoding="utf-8") as handle:
             supervisor = handle.read()
+        self.assertIn("leader start time unavailable", supervisor)
+        self.assertIn("self.release(False)", supervisor)
         self.assertIn("def same_leader", supervisor)
         self.assertIn("def run_member", supervisor)
         self.assertIn("def run_targets", supervisor)

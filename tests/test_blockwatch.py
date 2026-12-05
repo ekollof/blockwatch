@@ -97,14 +97,29 @@ class AddressValidationTests(unittest.TestCase):
         descriptor = f"wpkh({xpub}/0/*)"
         self.assertEqual(validate_address("btcwallet", descriptor), descriptor)
         self.assertEqual(validate_address("btcwallet", f"tr({xpub})"), f"tr({xpub})")
+        self.assertEqual(validate_address("btcwallet", f"pkh({xpub})"),
+                         f"pkh({xpub})")
+        self.assertEqual(validate_address("btcwallet", f"sh(wpkh({xpub}))"),
+                         f"sh(wpkh({xpub}))")
+        origin = f"wpkh([d34db33f/84h/0h/0h]{xpub}/<0;1>/*)#abcdefgh"
+        self.assertEqual(validate_address("btcwallet", origin), origin)
 
     def test_bitcoin_wallet_refuses_private_keys_and_plain_addresses(self):
+        xpub = "xpub" + "A" * 107
+        for value in (
+            "xprv" + "A" * 107,
+            f"wpkh(xprv{'A' * 107}/0/*)",
+            f"wpkh(5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ)",
+            f"wpkh({'a' * 64})",
+            f"wpkh({xpub}/0/*,{xpub}/1/*)",
+            f"wpkh({xpub}/0/*)x",
+            BTC_ADDRESS,
+            f"{xpub}()",
+        ):
+            with self.assertRaises(ValidationError):
+                validate_address("btcwallet", value)
         with self.assertRaisesRegex(ValidationError, "private key"):
-            validate_address("btcwallet", "xprv" + "A" * 107)
-        with self.assertRaises(ValidationError):
-            validate_address("btcwallet", BTC_ADDRESS)
-        with self.assertRaises(ValidationError):
-            validate_address("btcwallet", "xpub" + "A" * 107 + "()")
+            validate_address("btcwallet", f"wpkh(xprv{'A' * 107}/0/*)")
 
 
 class ConfigTests(TempFiles):

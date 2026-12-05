@@ -193,9 +193,12 @@ one transaction list. That is the row that behaves like the wallet.
 - Taproot and explicit script types work through a descriptor:
   `wpkh(xpub…/0/*)`, `tr(xpub…)`, `sh(wpkh(xpub…))` or `pkh(xpub…)`, with
   optional `[fingerprint/path]` origin and `<0;1>` change selector. Blockbook
-  derives the addresses; Blockwatch sends the descriptor URL-encoded.
-- **Never paste an xprv, yprv, zprv, tprv, uprv or vprv.** Blockwatch refuses
-  these by name. A private key can spend; an xpub cannot.
+  derives the addresses; Blockwatch sends the descriptor URL-encoded. A
+  descriptor must contain exactly one **public** xpub key.
+- **Never paste an xprv, yprv, zprv, tprv, uprv, vprv, a WIF, or any other
+  private key.** Blockwatch checks the descriptor grammar and the key prefix,
+  so a WIF or private key is refused before it can be stored or sent to the
+  indexer. A private key can spend; an xpub cannot.
 - An xpub reveals every address of the wallet to the Blockbook server. The
   default is Trezor's public instance, with Zelcore's as a fallback when the
   first is rate-limited; set `endpoint` to your own Blockbook to keep the
@@ -495,7 +498,8 @@ and native balances continue to update if CoinGecko is unavailable.
 - An xpub is not a spending key, but it links every address of the wallet.
   Treat it as private data: the Blockbook server can see your whole wallet
   history, and the default public instances are third parties. Blockwatch
-  refuses xprv/seed material before it reaches the config.
+  refuses xprv, WIF and seed material before it reaches the config or an
+  indexer.
 - A Monero view key is sent only to the configured light wallet server (or
   stays local with `wallet-rpc`). Treat a third-party LWS as you would any
   other service that can see your incoming history.

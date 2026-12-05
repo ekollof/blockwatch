@@ -1,6 +1,7 @@
 """Behavioral checks for the detached Run reaper's run identity."""
 
 import json
+import importlib.util
 import os
 import select
 import shutil
@@ -69,6 +70,12 @@ def kill_pid(pid):
         os.kill(pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+
+def load_supervisor_module():
+    spec = importlib.util.spec_from_file_location("blockwatch_run_supervisor", SUPERVISOR)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class ReaperIdentityTests(unittest.TestCase):
@@ -213,6 +220,54 @@ class SupervisorIdentityTests(unittest.TestCase):
         self.assertEqual(reaper_state(result), "skipped")
         time.sleep(0.3)
         self.assertTrue(alive(event["pid"]))
+
+
+class SupervisorStartTimeTests(unittest.TestCase):
+    def test_unverifiable_start_time_fails_before_release(self):
+        module = load_supervisor_module()
+        events = []
+        previous_emit = module.emit
+        previous_start_time = module.start_time
+        previous_env = os.environ.get(module.RUN_ENV)
+        previous_wakeup = signal.set_wakeup_fd(-1)
+        previous_term = signal.getsignal(signal.SIGTERM)
+        previous_int = signal.getsignal(signal.SIGINT)
+        opts = {
+            "deadline_ms": 3000, "grace_ms": 100, "keep_bytes": 4096,
+            "max_bytes": 8192, "max_lines": 100, "allow_shell_string": False,
+            "kill_group": 0, "leader_start": 0, "run_id": "",
+        }
+        run = module.Supervisor(opts, [SLEEP, "30"])
+        try:
+            module.emit = lambda event: events.append(event)
+            module.start_time = lambda pid: 0
+            run.start()
+            self.assertEqual(run.state, "ending")
+            self.assertEqual(run.reason, "spawn-failed")
+            self.assertFalse(any(event.get("ev") == "leader" for event in events))
+            deadline = time.monotonic() + 3
+            while not run.done() and time.monotonic() < deadline:
+                run.step()
+            self.assertTrue(run.done(), "the gated child did not exit")
+            run.finish()
+            result = [event for event in events if event.get("ev") == "result"][-1]
+            self.assertEqual(result["state"], "spawn-failed")
+            self.assertIn("leader start time unavailable", result["reason"])
+        finally:
+            module.emit = previous_emit
+            module.start_time = previous_start_time
+            signal.set_wakeup_fd(previous_wakeup)
+            signal.signal(signal.SIGTERM, previous_term)
+            signal.signal(signal.SIGINT, previous_int)
+            if previous_env is None:
+                os.environ.pop(module.RUN_ENV, None)
+            else:
+                os.environ[module.RUN_ENV] = previous_env
+            for fd in (run.wake_r, run.wake_w):
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
 
 if __name__ == "__main__":

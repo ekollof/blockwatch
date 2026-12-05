@@ -184,8 +184,20 @@ _LIGHTNING_LOCAL = re.compile(r"^[a-z0-9._+-]{1,64}$")
 LIGHTNING_DOMAIN = "blink.sv"
 _XPUB = re.compile(r"^(xpub|ypub|zpub|tpub|upub|vpub)[1-9A-HJ-NP-Za-km-z]{100,115}$")
 _PRIVATE_PREFIXES = ("xprv", "yprv", "zprv", "tprv", "uprv", "vprv")
-_DESCRIPTOR_PREFIX = re.compile(r"^(pkh|wpkh|sh\(wpkh|tr)\(")
-_DESCRIPTOR_CHARS = re.compile(r"^[A-Za-z0-9()\[\]{}<>;,:/*'#@._+-]+$")
+# A descriptor key expression is exactly one public account xpub, optionally
+# with a BIP32 origin and a derivation/change suffix. The forms Blockbook
+# supports are pkh, wpkh, sh(wpkh) and tr; anything else is refused. Keeping
+# the key expression to an xpub is what stops a WIF or other private key from
+# being accepted here and forwarded to the indexer.
+_DESCRIPTOR_KEY = (
+    r"(?:\[[0-9a-fA-F]{8}(?:/[0-9]+[hH']?)*\])?"
+    r"(?:xpub|ypub|zpub|tpub|upub|vpub)[1-9A-HJ-NP-Za-km-z]{100,115}"
+    r"(?:/[0-9*<>;{},hH']+)*"
+)
+_DESCRIPTOR_FORMS = (
+    re.compile(r"^(?:pkh|wpkh|tr)\(" + _DESCRIPTOR_KEY + r"\)(?:#[0-9a-zA-Z]{8})?$"),
+    re.compile(r"^sh\(wpkh\(" + _DESCRIPTOR_KEY + r"\)\)(?:#[0-9a-zA-Z]{8})?$"),
+)
 
 
 def validate_lightning_address(value):
@@ -208,11 +220,11 @@ def validate_lightning_address(value):
 
 
 def validate_wallet_key(value):
-    """An account xpub or output descriptor for a whole Bitcoin wallet.
+    """An account xpub or public output descriptor for a whole Bitcoin wallet.
 
-    A private key is refused by name: a seed or xprv can spend, and pasting
-    one here would put it in the config for no reason. The xpub cannot spend,
-    but it does reveal every address of the wallet to the provider.
+    Only public key material is accepted. A seed, an xprv, a WIF or any other
+    private key is refused before it can be stored or sent to an indexer; the
+    xpub cannot spend, but it does reveal every address of the wallet.
     """
     value = text(value, "wallet key", limit=400)
     if any(ch.isspace() for ch in value):
@@ -223,16 +235,12 @@ def validate_wallet_key(value):
     if any(prefix in lowered for prefix in _PRIVATE_PREFIXES):
         raise ValidationError(
             "that is a private key; Blockwatch needs the public xpub, never a private key")
-    if not _DESCRIPTOR_PREFIX.match(lowered):
-        raise ValidationError(
-            "not a Bitcoin xpub or output descriptor (xpub, ypub, zpub, wpkh(...), tr(...))")
-    if len(value) > 400:
-        raise ValidationError("the output descriptor is too long")
-    if not _DESCRIPTOR_CHARS.match(value):
-        raise ValidationError("the output descriptor contains unexpected characters")
-    if value.count("(") != value.count(")"):
-        raise ValidationError("the output descriptor has unbalanced parentheses")
-    return value
+    for form in _DESCRIPTOR_FORMS:
+        if form.match(value):
+            return value
+    raise ValidationError(
+        "not a supported public descriptor; use pkh, wpkh, sh(wpkh) or tr "
+        "around one xpub (private keys and WIFs are refused)")
 
 
 def validate_address(chain, address):

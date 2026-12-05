@@ -165,6 +165,12 @@ QtObject {
         _pgid = _int(event.pgid)
         _leaderStart = _int(event.start)
         _leaderId = _text(event.runId, 64)
+        if (_leaderStart === 0 || _leaderId === "") {
+            // No verified identity: never release the child. Closing stdin
+            // makes the supervisor close the gate so the child exits unrun.
+            _proc.stdinEnabled = false
+            return
+        }
         _proc.write("go\n")
         _proc.stdinEnabled = false
     }
